@@ -8,7 +8,7 @@
   <title>CONQUER - Ethiopian Card Betting Game</title>
   <!-- Telegram Web App SDK (Enables seamless Telegram Mini App mode) -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="styles.css?v=67">
+  <link rel="stylesheet" href="styles.css?v=68">
 </head>
 
 <body>
@@ -69,12 +69,12 @@
       </div>
 
       <div class="home-two-boxes">
-        <!-- 1. CONQUER (COMING SOON) -->
-        <div class="home-game-card seka-card" id="homeConquerBtn" role="button" tabindex="0" style="opacity: 0.75; position: relative;">
-          <div class="coming-soon-badge" style="background: linear-gradient(135deg, #f59e0b, #d97706); color: #fff; font-weight: 800; font-size: 12px; padding: 4px 12px; border-radius: 20px; display: inline-block; margin-bottom: 6px;">🕐 በቅርቡ ይመጣል (Coming Soon)</div>
+        <!-- 1. CONQUER (LIVE!) -->
+        <div class="home-game-card seka-card" id="homeConquerBtn" role="button" tabindex="0">
+          <div class="active-live-badge">🔥 አሁን ክፍት ነው (Live)</div>
           <div class="home-card-icon">👑</div>
           <div class="home-card-title">ኮንከር (Conquer)</div>
-          <div class="home-card-btn" style="background: #64748b; cursor: not-allowed;">🔒 በቅርቡ ይለቀቃል (Coming Soon)</div>
+          <div class="home-card-btn active-btn">👑 ኮንከር ተጫወት (Play Conquer) →</div>
         </div>
 
         <!-- 2. SEKA (CLICK AND GO!) -->
@@ -696,29 +696,21 @@
         </div>
       </div>
 
-      <!-- Quick Amounts -->
-      <div class="simple-amount-section">
-        <div class="deposit-amount-presets" id="depositAmountPresets">
-          <button type="button" class="amount-preset-btn" data-amount="50">50</button>
-          <button type="button" class="amount-preset-btn active" data-amount="100">100</button>
-          <button type="button" class="amount-preset-btn" data-amount="200">200</button>
-          <button type="button" class="amount-preset-btn" data-amount="500">500</button>
-          <button type="button" class="amount-preset-btn" data-amount="1000">1,000</button>
-        </div>
-
-        <div class="deposit-custom-amount-wrap">
-          <span class="currency-prefix">ETB</span>
-          <input type="number" id="depositCustomAmountInput" placeholder="የብር መጠን" value="100" min="10" max="50000"
-            step="10">
-        </div>
-      </div>
-
-      <!-- Transaction ID Input -->
+      <!-- Telebirr SMS Paste Section -->
       <div class="simple-txn-section">
-        <div class="simple-input-wrap">
-          <input type="text" id="depositTxnIdInput" placeholder="Transaction ID እዚህ ያስገቡ" autocomplete="off"
-            maxlength="40">
+        <div class="simple-input-wrap deposit-sms-wrap">
+          <textarea id="depositSmsInput" rows="3" placeholder="የቴሌብር SMS መልዕክቱን ሙሉ በሙሉ እዚህ ይለጥፉ (Paste Telebirr SMS)..." autocomplete="off"></textarea>
           <button type="button" id="pasteTxnBtn" class="simple-paste-btn">📋 ለጥፍ</button>
+        </div>
+        <div id="depositParsedPreview" class="deposit-parsed-preview" style="display: none;">
+          <div class="parsed-row">
+            <span>💰 የተላከ ብር:</span>
+            <strong id="parsedAmountDisplay">-</strong>
+          </div>
+          <div class="parsed-row">
+            <span>🔖 Transaction ID:</span>
+            <strong id="parsedTxnDisplay">-</strong>
+          </div>
         </div>
       </div>
 
@@ -728,7 +720,7 @@
 
       <!-- Submit Button -->
       <button class="btn-primary deposit-submit-btn" id="confirmDepositBtn">
-        💰 <span id="depositBtnText">100 ETB አስገባ</span>
+        💰 <span id="depositBtnText">አስገባ</span>
       </button>
     </div>
   </div>
@@ -931,7 +923,7 @@
 
   <!-- Socket.io & App Script -->
   <script src="/socket.io/socket.io.js"></script>
-  <script src="app.js?v=108"></script>
+  <script src="app.js?v=111"></script>
 </body>
 
 </html>

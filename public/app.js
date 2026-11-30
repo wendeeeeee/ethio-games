@@ -1582,10 +1582,17 @@ if (homeSekaBtn) {
 if (homeConquerBtn) {
   homeConquerBtn.addEventListener('click', () => {
     playCardSound();
-    // Conquer is Coming Soon — show modal instead of lobby
-    if (conquerComingSoonModal) {
-      conquerComingSoonModal.style.display = 'flex';
+    if (!requireAuth('⚠️ ኮንከር ለመጫወት እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) {
+      return;
     }
+    lastLobbyGameType = 'CONQUER';
+    localStorage.setItem('conquer_last_game_type', 'CONQUER');
+    const cNameDisplay = document.getElementById('conquerPlayerNameDisplayVal');
+    if (cNameDisplay) cNameDisplay.textContent = playerName || 'ተጫዋች';
+    if (homeGameSelectView) homeGameSelectView.style.display = 'none';
+    if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+    if (conquerLobbySection) conquerLobbySection.style.display = 'block';
+    refreshRoomsList();
   });
 }
 
@@ -1689,28 +1696,106 @@ const depositModal = document.getElementById('depositModal');
 const closeDepositModalBtn = document.getElementById('closeDepositModalBtn');
 const headerBalanceClick = document.getElementById('headerBalanceClick');
 const depositModalBalanceDisplay = document.getElementById('depositModalBalanceDisplay');
-const depositCustomAmountInput = document.getElementById('depositCustomAmountInput');
 const confirmDepositBtn = document.getElementById('confirmDepositBtn');
 const depositBtnText = document.getElementById('depositBtnText');
 const depositPhoneVal = document.getElementById('depositPhoneVal');
 const depositAccountNameVal = document.getElementById('depositAccountNameVal');
 const depositInstructions = document.getElementById('depositInstructions');
 const depositErrorMsg = document.getElementById('depositErrorMsg');
-const depositTxnIdInput = document.getElementById('depositTxnIdInput');
+const depositSmsInput = document.getElementById('depositSmsInput');
+const depositParsedPreview = document.getElementById('depositParsedPreview');
+const parsedAmountDisplay = document.getElementById('parsedAmountDisplay');
+const parsedTxnDisplay = document.getElementById('parsedTxnDisplay');
 const depositPendingList = document.getElementById('depositPendingList');
 const depositPendingItems = document.getElementById('depositPendingItems');
 
 let selectedDepositMethod = 'telebirr';
-let selectedDepositAmount = 100;
+let parsedDepositAmount = 0;
+let parsedDepositTxnId = '';
 
 const DEPOSIT_METHODS = {
   telebirr: {
     name: 'Telebirr',
     phone: '0960995213',
     accountName: 'Wendosen',
-    instruction: 'በቴሌብር መተግበሪያ ወደ <strong>0960995213</strong> (Wendosen) ይላኩ። ከዚያ Transaction ID ያስገቡና <strong>«አሁን አስገባ»</strong> ይጫኑ!'
+    instruction: 'በቴሌብር መተግበሪያ የፈለጉትን ያህል ብር ወደ <strong>0960995213</strong> (Wendosen) ይላኩ። ከዚያ የቴሌብር SMS መልዕክቱን ሙሉ በሙሉ ከታች ይለጥፉ (Paste)።'
   }
 };
+
+function parseTelebirrSms(rawText) {
+  const text = (rawText || '').trim();
+  if (!text) return { amount: 0, transactionId: '' };
+
+  let amount = 0;
+  let transactionId = '';
+
+  // Remove balance portion so we never accidentally grab the remaining balance instead of transferred amount
+  const beforeBalance = text.split(/(?:your\s+current|current\s+e-?money|account\s+balance|ቀሪ\s*ሂሳብ)/i)[0] || text;
+
+  // 1) Extract Amount
+  const amountPatterns = [
+    /(?:transferred|paid|sent|deposited)\s+(?:ETB|Birr)\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /(?:transferred|paid|sent|deposited)\s+([\d,]+(?:\.\d{1,2})?)\s*(?:ETB|Birr)/i,
+    /([\d,]+(?:\.\d{1,2})?)\s*ብር\s*(?:በተሳካ|ልከዋል|ከፍለዋል|ተልኳል)/i,
+    /(?:ETB|Birr)\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /([\d,]+(?:\.\d{1,2})?)\s*(?:ETB|Birr|ብር)/i
+  ];
+  for (const regex of amountPatterns) {
+    const m = beforeBalance.match(regex);
+    if (m && m[1]) {
+      const val = parseFloat(m[1].replace(/,/g, ''));
+      if (Number.isFinite(val) && val > 0) {
+        amount = Math.round(val * 100) / 100;
+        break;
+      }
+    }
+  }
+
+  // 2) Extract Transaction ID
+  const txnPatterns = [
+    /transactioninfo\.ethiotelecom\.et\/receipt\/([A-Za-z0-9]{6,20})/i,
+    /transaction\s*(?:number|id|no\.?|code)?\s*(?:is|:)?\s*([A-Za-z0-9]{6,20})/i,
+    /የግብይት\s*(?:ቁጥር|መለያ)(?:ዎ)?\s*(?:is|:)?\s*([A-Za-z0-9]{6,20})/i,
+    /txn\s*(?:id|no\.?|number)?\s*(?:is|:|#)?\s*([A-Za-z0-9]{6,20})/i
+  ];
+  for (const regex of txnPatterns) {
+    const m = text.match(regex);
+    if (m && m[1]) {
+      transactionId = m[1].trim().toUpperCase();
+      break;
+    }
+  }
+
+  // Fallback: alphanumeric Telebirr-style code (e.g. DBK7A1B2C3) containing both letters and digits
+  if (!transactionId) {
+    const fallbackMatch = text.match(/\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{8,16}\b/i);
+    if (fallbackMatch && fallbackMatch[0]) {
+      transactionId = fallbackMatch[0].trim().toUpperCase();
+    }
+  }
+
+  return { amount, transactionId };
+}
+
+function updateDepositParsedPreview() {
+  const raw = depositSmsInput ? depositSmsInput.value : '';
+  const { amount, transactionId } = parseTelebirrSms(raw);
+  parsedDepositAmount = amount;
+  parsedDepositTxnId = transactionId;
+
+  if (depositParsedPreview && parsedAmountDisplay && parsedTxnDisplay) {
+    if (raw.trim().length > 0 && (amount > 0 || transactionId)) {
+      depositParsedPreview.style.display = 'flex';
+      parsedAmountDisplay.textContent = amount > 0 ? `${amount.toLocaleString()} ETB` : '❌ አልተገኘም';
+      parsedAmountDisplay.style.color = amount > 0 ? '#047857' : '#dc2626';
+      parsedTxnDisplay.textContent = transactionId || '❌ አልተገኘም';
+      parsedTxnDisplay.style.color = transactionId ? '#047857' : '#dc2626';
+    } else {
+      depositParsedPreview.style.display = 'none';
+    }
+  }
+  updateDepositUI();
+}
 
 function updateDepositUI() {
   const methodInfo = DEPOSIT_METHODS[selectedDepositMethod] || DEPOSIT_METHODS.telebirr;
@@ -1718,7 +1803,9 @@ function updateDepositUI() {
   if (depositAccountNameVal) depositAccountNameVal.textContent = methodInfo.accountName;
   if (depositInstructions) depositInstructions.innerHTML = methodInfo.instruction;
   if (depositBtnText) {
-    depositBtnText.textContent = `${selectedDepositAmount.toLocaleString()} ETB አስገባ`;
+    depositBtnText.textContent = parsedDepositAmount > 0
+      ? `${parsedDepositAmount.toLocaleString()} ETB አስገባ`
+      : 'አስገባ';
   }
 }
 
@@ -1734,7 +1821,10 @@ function openDepositModal() {
     depositErrorMsg.style.display = 'none';
     depositErrorMsg.textContent = '';
   }
-  if (depositTxnIdInput) depositTxnIdInput.value = '';
+  if (depositSmsInput) depositSmsInput.value = '';
+  parsedDepositAmount = 0;
+  parsedDepositTxnId = '';
+  if (depositParsedPreview) depositParsedPreview.style.display = 'none';
   updateDepositUI();
   loadPendingDeposits();
   depositModal.style.display = 'flex';
@@ -1815,28 +1905,17 @@ depositMethodTabs.forEach(btn => {
   });
 });
 
-// Amount preset buttons
-const amountPresetBtns = document.querySelectorAll('#depositAmountPresets .amount-preset-btn');
-amountPresetBtns.forEach(btn => {
-  btn.addEventListener('click', () => {
-    amountPresetBtns.forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const amt = Number(btn.getAttribute('data-amount')) || 100;
-    selectedDepositAmount = amt;
-    if (depositCustomAmountInput) depositCustomAmountInput.value = amt;
-    updateDepositUI();
-    playCardSound();
+// Live SMS parse on input / paste
+if (depositSmsInput) {
+  depositSmsInput.addEventListener('input', () => {
+    if (depositErrorMsg) depositErrorMsg.style.display = 'none';
+    updateDepositParsedPreview();
   });
-});
-
-if (depositCustomAmountInput) {
-  depositCustomAmountInput.addEventListener('input', () => {
-    const amt = Number(depositCustomAmountInput.value) || 0;
-    selectedDepositAmount = amt;
-    amountPresetBtns.forEach(b => {
-      b.classList.toggle('active', Number(b.getAttribute('data-amount')) === amt);
-    });
-    updateDepositUI();
+  depositSmsInput.addEventListener('paste', () => {
+    setTimeout(() => {
+      if (depositErrorMsg) depositErrorMsg.style.display = 'none';
+      updateDepositParsedPreview();
+    }, 0);
   });
 }
 
@@ -1864,20 +1943,22 @@ if (copyTelebirrBtn) {
   copyTelebirrBtn.addEventListener('click', copyDepositPhone);
 }
 
-// Paste TXN ID
+// Paste Telebirr SMS
 const pasteTxnBtn = document.getElementById('pasteTxnBtn');
-if (pasteTxnBtn && depositTxnIdInput) {
+if (pasteTxnBtn && depositSmsInput) {
   pasteTxnBtn.addEventListener('click', async () => {
     try {
       if (navigator.clipboard && navigator.clipboard.readText) {
         const text = await navigator.clipboard.readText();
         if (text) {
-          depositTxnIdInput.value = text.trim();
-          showSortToast('📋 Transaction ID ተለጥፏል!');
+          depositSmsInput.value = text.trim();
+          if (depositErrorMsg) depositErrorMsg.style.display = 'none';
+          updateDepositParsedPreview();
+          showSortToast('📋 Telebirr SMS ተለጥፏል!');
         }
       }
     } catch (e) {
-      depositTxnIdInput.focus();
+      depositSmsInput.focus();
     }
   });
 }
@@ -1885,25 +1966,41 @@ if (pasteTxnBtn && depositTxnIdInput) {
 // Submit Deposit
 if (confirmDepositBtn) {
   confirmDepositBtn.addEventListener('click', async () => {
-    const amt = Number(depositCustomAmountInput ? depositCustomAmountInput.value : selectedDepositAmount) || 0;
-    const txnId = depositTxnIdInput ? depositTxnIdInput.value.trim() : '';
+    const rawSms = depositSmsInput ? depositSmsInput.value.trim() : '';
+    const { amount: amt, transactionId: txnId } = parseTelebirrSms(rawSms);
 
-    // Validate amount
-    if (amt <= 0) {
+    if (!rawSms) {
       if (depositErrorMsg) {
-        depositErrorMsg.textContent = 'እባክዎ ከ 0 በላይ የሆነ የገንዘብ መጠን ያስገቡ';
+        depositErrorMsg.textContent = '⚠️ እባክዎ የቴሌብር SMS መልዕክቱን ሙሉ በሙሉ እዚህ ይለጥፉ (Paste)';
+        depositErrorMsg.style.display = 'block';
+      }
+      if (depositSmsInput) depositSmsInput.focus();
+      return;
+    }
+
+    if (!amt || amt <= 0) {
+      if (depositErrorMsg) {
+        depositErrorMsg.textContent = '⚠️ ከSMS መልዕክቱ የብር መጠን ማግኘት አልተቻለም። እባክዎ ሙሉ የቴሌብር SMS መልዕክት ይለጥፉ!';
+        depositErrorMsg.style.display = 'block';
+      }
+      if (depositSmsInput) depositSmsInput.focus();
+      return;
+    }
+
+    if (amt < 10) {
+      if (depositErrorMsg) {
+        depositErrorMsg.textContent = '⚠️ ዝቅተኛው የማስገቢያ መጠን 10 ETB ነው';
         depositErrorMsg.style.display = 'block';
       }
       return;
     }
 
-    // Validate Transaction ID
     if (!txnId || txnId.length < 4) {
       if (depositErrorMsg) {
-        depositErrorMsg.textContent = '⚠️ እባክዎ Transaction ID / የክፍያ ማረጋገጫ ቁጥር ያስገቡ (ቢያንስ 4 ፊደል)';
+        depositErrorMsg.textContent = '⚠️ ከSMS መልዕክቱ Transaction ID ማግኘት አልተቻለም። እባክዎ ሙሉ የቴሌብር SMS መልዕክት ይለጥፉ!';
         depositErrorMsg.style.display = 'block';
       }
-      if (depositTxnIdInput) depositTxnIdInput.focus();
+      if (depositSmsInput) depositSmsInput.focus();
       return;
     }
 
@@ -1912,7 +2009,7 @@ if (confirmDepositBtn) {
       depositErrorMsg.style.display = 'none';
     }
     confirmDepositBtn.disabled = true;
-    confirmDepositBtn.textContent = '⏳ በማስገባት ላይ...';
+    if (depositBtnText) depositBtnText.textContent = '⏳ በማስገባት ላይ...';
 
     try {
       const res = await fetch('/api/wallet/deposit', {
@@ -1936,7 +2033,10 @@ if (confirmDepositBtn) {
         } else {
           showSortToast(`🎉 ${amt.toLocaleString()} ETB በ ${DEPOSIT_METHODS[selectedDepositMethod].name} በተሳካ ሁኔታ ገቢ ተደርጓል!`);
         }
-        if (depositTxnIdInput) depositTxnIdInput.value = '';
+        if (depositSmsInput) depositSmsInput.value = '';
+        parsedDepositAmount = 0;
+        parsedDepositTxnId = '';
+        if (depositParsedPreview) depositParsedPreview.style.display = 'none';
         loadPendingDeposits();
         if (depositModalBalanceDisplay && walletBalanceDisplay) {
           depositModalBalanceDisplay.textContent = walletBalanceDisplay.textContent;
@@ -2540,7 +2640,11 @@ function handleDrawAction(source) {
   }
 
   if (source === 'ground') {
-    if (!currentGameState.topGroundCard) return;
+    console.log('[GroundDraw] topGroundCard:', !!currentGameState.topGroundCard, 'isFirstDiscard:', currentGameState.isFirstDiscard, 'turnState:', currentGameState.turnState, 'isMyTurn:', isMyTurn, 'gameType:', currentGameState.gameType);
+    if (!currentGameState.topGroundCard) {
+      console.log('[GroundDraw] BLOCKED: no topGroundCard');
+      return;
+    }
     if (currentGameState.isFirstDiscard) {
       showSortToast('⚠️ የመጀመሪያው ካርታ ከመሬት አይነሳም!');
       return;
@@ -3121,9 +3225,15 @@ drawDeckBtn.addEventListener('click', () => handleDrawAction('deck'));
 
 // Draw Card (Ground / Meret) - Both Slot & Button
 groundDiscardSlot.addEventListener('click', (e) => {
-  if (e.target !== takeGroundBtn) handleDrawAction('ground');
+  if (e.target !== takeGroundBtn) {
+    console.log('[GroundClick] clicked groundDiscardSlot, calling handleDrawAction ground');
+    handleDrawAction('ground');
+  }
 });
-takeGroundBtn.addEventListener('click', () => handleDrawAction('ground'));
+takeGroundBtn.addEventListener('click', () => {
+  console.log('[GroundClick] clicked takeGroundBtn, calling handleDrawAction ground');
+  handleDrawAction('ground');
+});
 
 // Discard Selected Card to Ground (መሬት ጣል)
 discardBtn.addEventListener('click', () => {
@@ -5039,8 +5149,11 @@ function renderGame(state) {
   // Ground Draw button status: Always clickable on your turn if ground has a card
   const hasGroundCard = !!topGroundCard;
   const canDrawNow = isMyTurn && state.turnState === 'AWAITING_DRAW';
-  takeGroundBtn.disabled = !canDrawNow || !hasGroundCard;
-  takeGroundBtn.textContent = '📥 Take Ground';
+  if (takeGroundBtn) {
+    takeGroundBtn.style.display = isSeka ? 'none' : 'inline-block';
+    takeGroundBtn.disabled = !canDrawNow || !hasGroundCard;
+    takeGroundBtn.textContent = '📥 ከመሬት አንሳ';
+  }
   if (canDrawNow && hasGroundCard) {
     groundCardContainer.querySelector('.card')?.classList.add('ground-unlocked-glow');
   } else {

@@ -694,6 +694,76 @@ function getMeldPoints(meld, jokerRank, jokerSuits) {
   return total;
 }
 
+function canPartitionIntoMelds(cards, jokerRank, jokerSuits, tableMeldsList = null) {
+  if (!cards || cards.length === 0) return true;
+  const n = cards.length;
+
+  const first = cards[0];
+  const rest = cards.slice(1);
+
+  // Option 1: Try attaching `first` via Gebi to an existing open table meld (if allowed)
+  if (tableMeldsList && tableMeldsList.length > 0) {
+    for (let mIdx = 0; mIdx < tableMeldsList.length; mIdx++) {
+      const targetMeld = tableMeldsList[mIdx];
+      if (isCardGebiToMeld(first, targetMeld, jokerRank, jokerSuits)) {
+        const nextTableMelds = tableMeldsList.map((m, idx) =>
+          idx === mIdx ? [...m, first] : m
+        );
+        if (canPartitionIntoMelds(rest, jokerRank, jokerSuits, nextTableMelds)) {
+          return true;
+        }
+      }
+    }
+  }
+
+  // Option 2: Form a valid Conquer meld of size >= 3 starting with `first`
+  if (n < 3) return false;
+
+  function trySubset(startIdx, chosen, remainingAfter) {
+    if (chosen.length >= 3) {
+      const remCount = rest.length - (chosen.length - 1);
+      // Optimization: if remaining cards after this meld is 1 or 2 and no Gebi table melds, impossible unless tableMeldsList allows Gebi
+      const remPossible = remCount === 0 || remCount >= 3 || (tableMeldsList && tableMeldsList.length > 0);
+      if (remPossible && isValidConquerMeld(chosen, jokerRank, jokerSuits)) {
+        const nextCards = remainingAfter.concat(rest.slice(startIdx));
+        if (canPartitionIntoMelds(nextCards, jokerRank, jokerSuits, tableMeldsList)) {
+          return true;
+        }
+      }
+    }
+    for (let i = startIdx; i < rest.length; i++) {
+      chosen.push(rest[i]);
+      const skipped = rest.slice(startIdx, i);
+      if (trySubset(i + 1, chosen, remainingAfter.concat(skipped))) {
+        return true;
+      }
+      chosen.pop();
+    }
+    return false;
+  }
+
+  return trySubset(0, [first], []);
+}
+
+function canHandWinConquer(handCards, jokerRank, jokerSuits, hasAlreadyOpened = false, allTableMelds = []) {
+  if (!Array.isArray(handCards) || handCards.length === 0) return false;
+  // 1 card left -> discard it to win
+  if (handCards.length === 1) return true;
+
+  const flatTableMelds = hasAlreadyOpened ? (allTableMelds || []).map(m => [...m]) : null;
+
+  for (let i = 0; i < handCards.length; i++) {
+    const remaining = handCards.filter((_, idx) => idx !== i);
+    if (!hasAlreadyOpened && remaining.length === 13) {
+      if (findDubeWin(remaining, jokerRank, jokerSuits)) return true;
+    }
+    if (canPartitionIntoMelds(remaining, jokerRank, jokerSuits, flatTableMelds)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 module.exports = {
   isWildJoker,
   isNaturalMeld,
@@ -712,6 +782,8 @@ module.exports = {
   sortMeldCards,
   isValidDubePair,
   findDubeWin,
-  getMeldPoints
+  getMeldPoints,
+  canPartitionIntoMelds,
+  canHandWinConquer
 };
 

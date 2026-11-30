@@ -102,8 +102,8 @@ app.get('/api/wallet/:userId', (req, res) => {
 
 app.post('/api/wallet/deposit', rateLimit(15, 60000), async (req, res) => {
   const { userId, amount, method, transactionId } = req.body;
-  const num = Number(amount);
-  if (!userId || !Number.isFinite(num) || !Number.isInteger(num) || num < 10 || num > 100000) {
+  const num = Math.round((Number(amount) || 0) * 100) / 100;
+  if (!userId || !Number.isFinite(num) || num < 10 || num > 100000) {
     return res.status(400).json({ success: false, message: 'እባክዎ ትክክለኛ የገንዘብ መጠን ያስገቡ (10 - 100,000 ETB)' });
   }
   if (!transactionId || transactionId.trim().length < 4) {
@@ -887,8 +887,13 @@ io.on('connection', (socket) => {
   // Draw Card (from 'deck' or 'ground')
   socket.on('draw_card', ({ roomId, userId, source }) => {
     const room = rooms.get(roomId);
-    if (!room || !isSocketOwner(socket, room, userId)) return;
+    console.log(`[draw_card] roomId=${roomId}, userId=${userId}, source=${source}, roomFound=${!!room}`);
+    if (!room || !isSocketOwner(socket, room, userId)) {
+      console.log(`[draw_card] BLOCKED: room=${!!room}, isOwner=${room ? isSocketOwner(socket, room, userId) : false}`);
+      return;
+    }
     const res = room.drawCard(userId, source);
+    console.log(`[draw_card] result: success=${res.success}, message=${res.message || ''}`);
     if (!res.success) return socket.emit('error_msg', res.message);
 
     if (res.reshuffled) {

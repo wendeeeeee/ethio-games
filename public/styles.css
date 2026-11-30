@@ -4256,6 +4256,53 @@ body.in-game .user-profile-badge {
   font-weight: 400;
 }
 
+.deposit-sms-wrap {
+  align-items: stretch;
+}
+
+#depositSmsInput {
+  flex: 1;
+  border: none;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #0f172a;
+  outline: none;
+  resize: none;
+  font-family: inherit;
+  line-height: 1.45;
+  background: transparent;
+}
+
+#depositSmsInput::placeholder {
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+.deposit-parsed-preview {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: #065f46;
+}
+
+.deposit-parsed-preview .parsed-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.deposit-parsed-preview strong {
+  font-weight: 800;
+  color: #047857;
+}
+
 .simple-paste-btn {
   background: #f1f5f9;
   border: none;

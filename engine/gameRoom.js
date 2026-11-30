@@ -1,6 +1,7 @@
 // engine/gameRoom.js
 const { createConquerDeck, shuffleDeck, getNextRank, getPrevRank, getCardPointValue } = require('./cardTypes');
 const {
+  isWildJoker,
   calculateHandPoints,
   canDrawFromGround,
   validateConquerHand,
@@ -14,7 +15,8 @@ const {
   sortMeldCards,
   isValidDubePair,
   findDubeWin,
-  getMeldPoints
+  getMeldPoints,
+  canHandWinConquer
 } = require('./conquerRules');
 const walletManager = require('./walletManager');
 
@@ -697,25 +699,44 @@ class GameRoom {
 
     let meldPoints = 0;
     const hand = this.getHand(playerId);
+    const resolvedMelds = [];
 
     if (meldsToLayDown && meldsToLayDown.length > 0) {
       for (const group of meldsToLayDown) {
-        meldPoints += getMeldPoints(group, this.jokerRank, this.jokerSuits);
+        if (!Array.isArray(group) || group.length < 3) {
+          return this.forfeitFromFailedGround(playerId);
+        }
+        const serverGroup = [];
+        for (const card of group) {
+          const handCard = hand.find(c => String(c.id) === String(card.id));
+          if (!handCard) {
+            return this.forfeitFromFailedGround(playerId);
+          }
+          if (card.assignedCard && isWildJoker(handCard, this.jokerRank, this.jokerSuits)) {
+            handCard.assignedCard = { rank: card.assignedCard.rank, suit: card.assignedCard.suit };
+          }
+          serverGroup.push(handCard);
+        }
+        if (!isValidConquerMeld(serverGroup, this.jokerRank, this.jokerSuits)) {
+          return this.forfeitFromFailedGround(playerId);
+        }
+        meldPoints += getMeldPoints(serverGroup, this.jokerRank, this.jokerSuits);
+        resolvedMelds.push(serverGroup);
       }
     }
 
     // If cards laid down are less than 41 -> IMMEDIATE FORFEIT! Player touched ground without 41!
-    if (!meldsToLayDown || meldsToLayDown.length === 0 || meldPoints < 41) {
+    if (resolvedMelds.length === 0 || meldPoints < 41) {
       return this.forfeitFromFailedGround(playerId);
     }
 
     // 41 Reached! Lay down the cards from hand onto table
-    for (const group of meldsToLayDown) {
+    for (const group of resolvedMelds) {
       for (const card of group) {
-        const idx = hand.findIndex(c => c.id === card.id);
+        const idx = hand.findIndex(c => String(c.id) === String(card.id));
         if (idx !== -1) hand.splice(idx, 1);
       }
-      this.tableMelds[playerId].push(group);
+      this.tableMelds[playerId].push(sortMeldCards(group, this.jokerRank, this.jokerSuits));
     }
 
     // Pick ground card into hand
@@ -915,6 +936,42 @@ class GameRoom {
       if (!opts.some(o => o.rank === naturalCard.rank && o.suit === naturalCard.suit)) {
         return { success: false, message: '⚠️ ይህ ካርታ ጆከሩን መተካት አይችልም!' };
       }
+    }
+
+    // Rule: Joker can ONLY be swapped if swapping allows the player to finish/win immediately!
+    const simulatedJoker = { ...stolenJoker };
+    delete simulatedJoker.assignedCard;
+    const simulatedHand = playerHand
+      .filter((_, idx) => idx !== naturalCardIndex)
+      .concat([simulatedJoker]);
+
+    const hasAlreadyOpened = this.tableMelds[playerId] && this.tableMelds[playerId].length > 0;
+    const simulatedAllTableMelds = [];
+    for (const [ownerId, ownerMelds] of Object.entries(this.tableMelds || {})) {
+      if (!Array.isArray(ownerMelds)) continue;
+      ownerMelds.forEach((m, idx) => {
+        if (ownerId === targetPlayerMeldOwnerId && idx === meldIndex) {
+          const updated = [...m];
+          updated[jokerIndex] = naturalCard;
+          simulatedAllTableMelds.push(sortMeldCards(updated, this.jokerRank, this.jokerSuits));
+        } else {
+          simulatedAllTableMelds.push(m);
+        }
+      });
+    }
+
+    const canFinish = canHandWinConquer(
+      simulatedHand,
+      this.jokerRank,
+      this.jokerSuits,
+      hasAlreadyOpened,
+      simulatedAllTableMelds
+    );
+    if (!canFinish) {
+      return {
+        success: false,
+        message: '⚠️ ጆከር መተካት የሚቻለው ጆከሩን ተክተው ወዲያውኑ መዝጋት (ማሸነፍ) የሚችሉ ከሆነ ብቻ ነው!'
+      };
     }
 
     // Swap
