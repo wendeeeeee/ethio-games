@@ -547,6 +547,7 @@
     </div>
     <div class="header-actions">
       <button class="btn-secondary" id="refreshBtn" title="እንደገና ጫን">🔄 Refresh</button>
+      <button class="btn-secondary" id="fixAllApprovedBtn" title="ቀድሞ approve ሆነው PENDING የሚያሳዩትን Fix" style="background: #059669; color: #fff; font-weight: 800;">🔧 Fix All Approved</button>
       <a href="/" class="btn-secondary" title="ወደ ጨዋታው ተመለስ">🎮 Game</a>
       <button class="btn-secondary" id="logoutBtn" style="color: #ef4444;" title="ውጣ">🚪</button>
     </div>
@@ -909,6 +910,40 @@
     refreshBtn.addEventListener('click', () => {
       loadDeposits();
     });
+
+    // Fix All Approved: marks all PENDING deposits as APPROVED without crediting balance
+    const fixAllBtn = document.getElementById('fixAllApprovedBtn');
+    if (fixAllBtn) {
+      fixAllBtn.addEventListener('click', async () => {
+        if (!adminKey) return;
+        const pending = depositsData.filter(d => d.status === 'PENDING');
+        if (pending.length === 0) {
+          showToast('✅ ምንም PENDING deposit የለም — ሁሉም ተስተካክሏል!');
+          return;
+        }
+        if (!confirm(`${pending.length} PENDING deposits ሁሉንም APPROVED ማድረግ ይፈልጋሉ? (Balance አይጨመርም — ቀድሞ ተጨምሮ ስለነበር)`)) return;
+        fixAllBtn.disabled = true;
+        fixAllBtn.textContent = '⏳ በማስተካከል ላይ...';
+        try {
+          const res = await fetch('/api/admin/deposits/mark-all-approved', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ adminKey })
+          });
+          const data = await res.json();
+          if (data.success) {
+            showToast(`🎉 ${data.count} deposits ተስተካክለዋል!`);
+            loadDeposits();
+          } else {
+            showToast('❌ ' + (data.message || 'Error'));
+          }
+        } catch (e) {
+          showToast('❌ Network error');
+        }
+        fixAllBtn.disabled = false;
+        fixAllBtn.textContent = '🔧 Fix All Approved';
+      });
+    }
 
     async function loadDeposits() {
       if (!adminKey) return;

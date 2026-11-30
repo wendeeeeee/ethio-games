@@ -238,6 +238,60 @@ class DepositManager {
 
     return deposit;
   }
+  // Mark a single deposit as APPROVED without crediting balance (for re-sync after deploy)
+  async markApprovedNoCredit(id, adminNote = '') {
+    const deposit = this.getDepositById(id);
+    if (!deposit) throw new Error('Deposit not found');
+
+    deposit.status = 'APPROVED';
+    deposit.adminNote = adminNote || 'Re-approved (status fix)';
+    deposit.reviewedAt = deposit.reviewedAt || new Date().toISOString();
+
+    this._saveToFile();
+
+    if (this.hasSupabaseTable !== false) {
+      try {
+        const { error } = await supabase.from('deposits').update({
+          status: 'APPROVED',
+          admin_note: deposit.adminNote,
+          reviewed_at: deposit.reviewedAt
+        }).eq('id', deposit.id);
+        if (error) console.error('[DepositManager] Supabase markApproved error:', error.message);
+      } catch (e) {
+        console.error('[DepositManager] Supabase markApproved failed:', e.message);
+      }
+    }
+
+    return deposit;
+  }
+
+  // Mark ALL pending deposits as APPROVED without crediting balance
+  async markAllPendingApproved() {
+    const pending = this.getPendingDeposits();
+    const results = [];
+    for (const d of pending) {
+      d.status = 'APPROVED';
+      d.adminNote = d.adminNote || 'Bulk re-approved (status fix)';
+      d.reviewedAt = d.reviewedAt || new Date().toISOString();
+      results.push({ id: d.id, userId: d.userId, amount: d.amount });
+    }
+    this._saveToFile();
+
+    // Bulk update Supabase
+    if (this.hasSupabaseTable !== false && results.length > 0) {
+      for (const d of results) {
+        try {
+          await supabase.from('deposits').update({
+            status: 'APPROVED',
+            admin_note: 'Bulk re-approved (status fix)',
+            reviewed_at: new Date().toISOString()
+          }).eq('id', d.id);
+        } catch (e) { }
+      }
+    }
+
+    return results;
+  }
 }
 
 const depositManager = new DepositManager();

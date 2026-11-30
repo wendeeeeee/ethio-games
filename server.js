@@ -399,6 +399,22 @@ app.post('/api/admin/deposit/reject', async (req, res) => {
   }
 });
 
+// Admin: Mark all pending deposits as APPROVED without crediting balance (fix after redeploy)
+app.post('/api/admin/deposits/mark-all-approved', async (req, res) => {
+  const { adminKey } = req.body;
+  if (!isAdminAuthorized(adminKey)) {
+    return res.status(403).json({ success: false, message: 'Unauthorized.' });
+  }
+  try {
+    const results = await depositManager.markAllPendingApproved();
+    io.emit('deposit_status_changed', { bulk: true });
+    res.json({ success: true, count: results.length, deposits: results });
+  } catch (err) {
+    console.error('[Admin MarkAllApproved] Error:', err.message);
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 // Admin: List all withdrawals
 app.get('/api/admin/withdrawals/all', (req, res) => {
   const adminKey = req.query.adminKey || req.headers['x-admin-key'];
