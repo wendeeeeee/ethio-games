@@ -1673,9 +1673,6 @@ if (createSekaRoomBtn) {
 // Play Seka vs Bot (Free Practice - no balance deducted or added)
 if (playSekaBotBtn) {
   playSekaBotBtn.addEventListener('click', () => {
-    if (!requireAuth('⚠️ ከቦት ጋር ለመጫወት እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) {
-      return;
-    }
     const sName = playerName || 'ተጫዋች';
     playCardSound();
     socket.emit('play_seka_bot', { userId, name: sName, stakeAmount: 0 });
