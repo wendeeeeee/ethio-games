@@ -127,7 +127,7 @@ class WalletManager {
       name: cleanName,
       phone: cleanPhone,
       passwordHash: passHash,
-      balance: 20,
+      balance: 0,
       locked: 0,
       createdAt: new Date().toISOString()
     };
@@ -139,7 +139,7 @@ class WalletManager {
       id: newId,
       name: cleanName,
       phone: cleanPhone,
-      balance: 20,
+      balance: 0,
       locked: 0,
       transactions: []
     };
@@ -151,7 +151,7 @@ class WalletManager {
       name: cleanName,
       phone: cleanPhone,
       password_hash: passHash,
-      balance: 20,
+      balance: 0,
       locked: 0,
       updated_at: new Date().toISOString()
     }, { onConflict: 'id' });
@@ -160,19 +160,11 @@ class WalletManager {
         id: newId,
         name: cleanName,
         phone: cleanPhone,
-        balance: 20,
+        balance: 0,
         locked: 0,
         updated_at: new Date().toISOString()
       }, { onConflict: 'id' });
     }
-
-    // Welcome bonus log
-    supabase.from('transactions').insert({
-      user_id: newId,
-      type: 'WELCOME_BONUS',
-      amount: 20,
-      description: 'የአዲስ ተጫዋች ቦነስ (Welcome bonus)'
-    }).then(() => { }).catch(() => { });
 
     return wallet;
   }
@@ -458,7 +450,7 @@ class WalletManager {
       id: userId,
       name: resolvedName,
       phone: phone || '',
-      balance: 20,
+      balance: 0,
       locked: 0,
       transactions: []
     };
@@ -468,16 +460,8 @@ class WalletManager {
         id: userId,
         name: newWallet.name,
         phone: newWallet.phone,
-        balance: 20,
+        balance: 0,
         locked: 0
-      });
-
-      // Log the welcome bonus
-      await supabase.from('transactions').insert({
-        user_id: userId,
-        type: 'WELCOME_BONUS',
-        amount: 20,
-        description: 'የአዲስ ተጫዋች ቦነስ (Welcome bonus)'
       });
     }
 
@@ -508,7 +492,7 @@ class WalletManager {
         id: userId,
         name: resolvedName,
         phone: phone || '',
-        balance: 20,
+        balance: 0,
         locked: 0,
         transactions: []
       });
@@ -554,14 +538,8 @@ class WalletManager {
           id: userId,
           name: (name && !this._isGenericName(name)) ? name : '',
           phone: phone || '',
-          balance: 20,
+          balance: 0,
           locked: 0
-        });
-        await supabase.from('transactions').insert({
-          user_id: userId,
-          type: 'WELCOME_BONUS',
-          amount: 20,
-          description: 'የአዲስ ተጫዋች ቦነስ (Welcome bonus)'
         });
       }
     } catch (err) {
@@ -812,9 +790,9 @@ class WalletManager {
       }
     }
 
-    // Credit pot to winner (10% platform fee on winnings / profit)
+    // Credit pot to winner (20% platform fee on winnings / profit)
     const profit = Math.max(0, effectivePot - effectiveStake);
-    const platformRake = Math.floor(profit * 0.10);
+    const platformRake = Math.floor(profit * 0.20);
     const netWin = effectivePot - platformRake;
 
     winnerWallet.balance += netWin;

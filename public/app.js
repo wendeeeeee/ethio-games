@@ -5165,7 +5165,7 @@ function renderGame(state) {
       }
       const potVal = Number(state.pot) || 0;
       const stakeVal = Number(state.stakeAmount) || 0;
-      const netWinVal = potVal - Math.floor(Math.max(0, potVal - stakeVal) * 0.10);
+      const netWinVal = potVal - Math.floor(Math.max(0, potVal - stakeVal) * 0.20);
       if (state.winReason === 'MONTE' || state.winner === 'MONTE') {
         turnIndicator.textContent = `🃏 ሞንቴ (MONTE)! ካርታው ለ2ኛ ጊዜ ስላለቀ ጨዋታው አልቋል (5% ተቀንሶ 95% ተመልሷል)`;
         turnIndicator.style.color = '#fbbf24';

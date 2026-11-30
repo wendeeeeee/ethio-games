@@ -590,7 +590,7 @@ function recordRecentWinner(room, gameType) {
     : (wObj ? wObj.name : 'ተጫዋች');
   const pot = Number(room.pot) || 0;
   const stake = Number(room.stakeAmount) || 0;
-  const rake = Math.floor(Math.max(0, pot - stake) * 0.10);
+  const rake = Math.floor(Math.max(0, pot - stake) * 0.20);
   const netWin = pot - rake;
   recentWinners.unshift({
     roomId: room.roomId,
