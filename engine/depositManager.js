@@ -47,20 +47,30 @@ class DepositManager {
           this.deposits.forEach(d => map.set(String(d.id), d));
           remote.forEach(r => {
             const id = String(r.id);
+            const remoteRecord = {
+              id: r.id,
+              userId: r.user_id,
+              userName: r.user_name || '',
+              userPhone: r.user_phone || '',
+              amount: r.amount,
+              method: r.method,
+              transactionId: r.transaction_id,
+              status: r.status,
+              adminNote: r.admin_note || '',
+              createdAt: r.created_at,
+              reviewedAt: r.reviewed_at
+            };
             if (!map.has(id)) {
-              map.set(id, {
-                id: r.id,
-                userId: r.user_id,
-                userName: r.user_name || '',
-                userPhone: r.user_phone || '',
-                amount: r.amount,
-                method: r.method,
-                transactionId: r.transaction_id,
-                status: r.status,
-                adminNote: r.admin_note || '',
-                createdAt: r.created_at,
-                reviewedAt: r.reviewed_at
-              });
+              // New deposit from Supabase not in local
+              map.set(id, remoteRecord);
+            } else {
+              // Existing deposit: always use Supabase status as source of truth
+              const local = map.get(id);
+              if (local.status !== r.status) {
+                local.status = r.status;
+                local.adminNote = r.admin_note || local.adminNote;
+                local.reviewedAt = r.reviewed_at || local.reviewedAt;
+              }
             }
           });
           this.deposits = Array.from(map.values()).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -146,7 +156,17 @@ class DepositManager {
   }
 
   getUserDeposits(userId) {
-    return this.deposits.filter(d => d.userId === userId).slice(0, 10);
+    return this.deposits.filter(d => d.userId === userId).slice(0, 10).map(d => ({
+      id: d.id,
+      user_id: d.userId,
+      amount: d.amount,
+      method: d.method,
+      transaction_id: d.transactionId,
+      status: d.status,
+      admin_note: d.adminNote || '',
+      created_at: d.createdAt,
+      reviewed_at: d.reviewedAt
+    }));
   }
 
   getAllDeposits(limit = 100) {
