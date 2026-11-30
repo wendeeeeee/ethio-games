@@ -911,32 +911,41 @@
       loadDeposits();
     });
 
-    // Fix All Approved: marks all PENDING deposits as APPROVED without crediting balance
+    // Fix All Approved: marks all PENDING deposits AND withdrawals as APPROVED without crediting/double-processing
     const fixAllBtn = document.getElementById('fixAllApprovedBtn');
     if (fixAllBtn) {
       fixAllBtn.addEventListener('click', async () => {
         if (!adminKey) return;
-        const pending = depositsData.filter(d => d.status === 'PENDING');
-        if (pending.length === 0) {
-          showToast('✅ ምንም PENDING deposit የለም — ሁሉም ተስተካክሏል!');
+        const pendingDeps = depositsData.filter(d => d.status === 'PENDING');
+        const pendingWds = withdrawalsData.filter(w => w.status === 'PENDING');
+        const total = pendingDeps.length + pendingWds.length;
+        if (total === 0) {
+          showToast('✅ ምንም PENDING deposit/withdraw የለም — ሁሉም ተስተካክሏል!');
           return;
         }
-        if (!confirm(`${pending.length} PENDING deposits ሁሉንም APPROVED ማድረግ ይፈልጋሉ? (Balance አይጨመርም — ቀድሞ ተጨምሮ ስለነበር)`)) return;
+        if (!confirm(`${pendingDeps.length} deposits + ${pendingWds.length} withdrawals PENDING — ሁሉንም APPROVED ማድረግ ይፈልጋሉ? (Balance አይጨመርም)`)) return;
         fixAllBtn.disabled = true;
         fixAllBtn.textContent = '⏳ በማስተካከል ላይ...';
         try {
-          const res = await fetch('/api/admin/deposits/mark-all-approved', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ adminKey })
-          });
-          const data = await res.json();
-          if (data.success) {
-            showToast(`🎉 ${data.count} deposits ተስተካክለዋል!`);
-            loadDeposits();
-          } else {
-            showToast('❌ ' + (data.message || 'Error'));
-          }
+          const [depRes, wdRes] = await Promise.all([
+            fetch('/api/admin/deposits/mark-all-approved', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ adminKey })
+            }),
+            fetch('/api/admin/withdrawals/mark-all-approved', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ adminKey })
+            })
+          ]);
+          const depData = await depRes.json();
+          const wdData = await wdRes.json();
+          const fixedDeps = depData.success ? depData.count : 0;
+          const fixedWds = wdData.success ? wdData.count : 0;
+          showToast(`🎉 ${fixedDeps} deposits + ${fixedWds} withdrawals ተስተካክለዋል!`);
+          loadDeposits();
+          loadWithdrawals();
         } catch (e) {
           showToast('❌ Network error');
         }

@@ -425,6 +425,22 @@ app.get('/api/admin/withdrawals/all', (req, res) => {
   res.json({ success: true, withdrawals: all });
 });
 
+// Admin: Mark all pending withdrawals as APPROVED without double-processing
+app.post('/api/admin/withdrawals/mark-all-approved', async (req, res) => {
+  const { adminKey } = req.body;
+  if (!isAdminAuthorized(adminKey)) {
+    return res.status(403).json({ success: false, message: 'Unauthorized.' });
+  }
+  try {
+    const results = await withdrawManager.markAllPendingApproved();
+    io.emit('withdraw_status_changed', { bulk: true });
+    res.json({ success: true, count: results.length, withdrawals: results });
+  } catch (err) {
+    console.error('[Admin MarkAllWithdrawsApproved] Error:', err.message);
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 // Admin: Approve a withdraw (finalizes locked balance after payout)
 app.post('/api/admin/withdraw/approve', async (req, res) => {
   const { withdrawId, adminKey, payoutTxnId, note } = req.body;

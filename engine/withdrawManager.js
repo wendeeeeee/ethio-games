@@ -49,22 +49,32 @@ class WithdrawManager {
           this.withdrawals.forEach(w => map.set(String(w.id), w));
           remote.forEach(r => {
             const id = String(r.id);
+            const remoteRecord = {
+              id: r.id,
+              userId: r.user_id,
+              userName: r.user_name || '',
+              userPhone: r.user_phone || '',
+              amount: r.amount,
+              method: r.method || 'telebirr',
+              accountNumber: r.account_number || '',
+              accountName: r.account_name || '',
+              status: r.status,
+              payoutTxnId: r.payout_txn_id || '',
+              adminNote: r.admin_note || '',
+              createdAt: r.created_at,
+              reviewedAt: r.reviewed_at
+            };
             if (!map.has(id)) {
-              map.set(id, {
-                id: r.id,
-                userId: r.user_id,
-                userName: r.user_name || '',
-                userPhone: r.user_phone || '',
-                amount: r.amount,
-                method: r.method || 'telebirr',
-                accountNumber: r.account_number || '',
-                accountName: r.account_name || '',
-                status: r.status,
-                payoutTxnId: r.payout_txn_id || '',
-                adminNote: r.admin_note || '',
-                createdAt: r.created_at,
-                reviewedAt: r.reviewed_at
-              });
+              map.set(id, remoteRecord);
+            } else {
+              // Always use Supabase status as source of truth
+              const local = map.get(id);
+              if (local.status !== r.status) {
+                local.status = r.status;
+                local.adminNote = r.admin_note || local.adminNote;
+                local.payoutTxnId = r.payout_txn_id || local.payoutTxnId;
+                local.reviewedAt = r.reviewed_at || local.reviewedAt;
+              }
             }
           });
           this.withdrawals = Array.from(map.values()).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -145,12 +155,17 @@ class WithdrawManager {
     this._saveToFile();
 
     if (this.hasSupabaseTable !== false) {
-      supabase.from('withdrawals').update({
-        status: 'APPROVED',
-        payout_txn_id: w.payoutTxnId,
-        admin_note: w.adminNote,
-        reviewed_at: w.reviewedAt
-      }).eq('id', w.id).then(() => {}).catch(() => {});
+      try {
+        const { error } = await supabase.from('withdrawals').update({
+          status: 'APPROVED',
+          payout_txn_id: w.payoutTxnId,
+          admin_note: w.adminNote,
+          reviewed_at: w.reviewedAt
+        }).eq('id', w.id);
+        if (error) console.error('[WithdrawManager] Supabase approve error:', error.message);
+      } catch (e) {
+        console.error('[WithdrawManager] Supabase approve failed:', e.message);
+      }
     }
 
     return w;
@@ -168,14 +183,46 @@ class WithdrawManager {
     this._saveToFile();
 
     if (this.hasSupabaseTable !== false) {
-      supabase.from('withdrawals').update({
-        status: 'REJECTED',
-        admin_note: w.adminNote,
-        reviewed_at: w.reviewedAt
-      }).eq('id', w.id).then(() => {}).catch(() => {});
+      try {
+        const { error } = await supabase.from('withdrawals').update({
+          status: 'REJECTED',
+          admin_note: w.adminNote,
+          reviewed_at: w.reviewedAt
+        }).eq('id', w.id);
+        if (error) console.error('[WithdrawManager] Supabase reject error:', error.message);
+      } catch (e) {
+        console.error('[WithdrawManager] Supabase reject failed:', e.message);
+      }
     }
 
     return w;
+  }
+
+  // Mark ALL pending withdrawals as APPROVED without refunding/double-processing
+  async markAllPendingApproved() {
+    const pending = this.getPendingWithdrawals();
+    const results = [];
+    for (const w of pending) {
+      w.status = 'APPROVED';
+      w.adminNote = w.adminNote || 'Bulk re-approved (status fix)';
+      w.reviewedAt = w.reviewedAt || new Date().toISOString();
+      results.push({ id: w.id, userId: w.userId, amount: w.amount });
+    }
+    this._saveToFile();
+
+    if (this.hasSupabaseTable !== false && results.length > 0) {
+      for (const item of results) {
+        try {
+          await supabase.from('withdrawals').update({
+            status: 'APPROVED',
+            admin_note: 'Bulk re-approved (status fix)',
+            reviewed_at: new Date().toISOString()
+          }).eq('id', item.id);
+        } catch (e) { }
+      }
+    }
+
+    return results;
   }
 }
 
