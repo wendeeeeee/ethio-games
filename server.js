@@ -8,7 +8,7 @@ const { randomUUID: uuidv4 } = require('crypto');
 
 const GameRoom = require('./engine/gameRoom');
 const { executeSmartBotTurn } = require('./engine/conquerBot');
-const { SekaGameRoom, SekaBotPlayer } = require('./engine/sekaGameRoom');
+const { SekaGameRoom, SekaBotPlayer } = require('./engine/SekaGameRoom');
 const walletManager = require('./engine/walletManager');
 const depositManager = require('./engine/depositManager');
 const withdrawManager = require('./engine/withdrawManager');
