@@ -672,8 +672,8 @@ async function openTransactionHistoryModal() {
       amount: d.amount,
       status: d.status,
       method: d.method,
-      transactionId: d.transactionId,
-      createdAt: d.createdAt || d.updatedAt
+      transactionId: d.transaction_id || d.transactionId,
+      createdAt: d.created_at || d.createdAt || d.updatedAt
     }));
     const wds = (wdData.withdrawals || []).map(w => ({
       kind: 'withdraw',

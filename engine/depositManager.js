@@ -194,13 +194,18 @@ class DepositManager {
 
     this._saveToFile();
 
-    // Sync to Supabase
+    // Sync to Supabase (await to ensure approval persists across deploys)
     if (this.hasSupabaseTable !== false) {
-      supabase.from('deposits').update({
-        status: 'APPROVED',
-        admin_note: deposit.adminNote,
-        reviewed_at: deposit.reviewedAt
-      }).eq('id', deposit.id).then(() => { }).catch(() => { });
+      try {
+        const { error } = await supabase.from('deposits').update({
+          status: 'APPROVED',
+          admin_note: deposit.adminNote,
+          reviewed_at: deposit.reviewedAt
+        }).eq('id', deposit.id);
+        if (error) console.error('[DepositManager] Supabase approve sync error:', error.message);
+      } catch (e) {
+        console.error('[DepositManager] Supabase approve sync failed:', e.message);
+      }
     }
 
     return deposit;
@@ -217,13 +222,18 @@ class DepositManager {
 
     this._saveToFile();
 
-    // Sync to Supabase
+    // Sync to Supabase (await to ensure rejection persists across deploys)
     if (this.hasSupabaseTable !== false) {
-      supabase.from('deposits').update({
-        status: 'REJECTED',
-        admin_note: deposit.adminNote,
-        reviewed_at: deposit.reviewedAt
-      }).eq('id', deposit.id).then(() => { }).catch(() => { });
+      try {
+        const { error } = await supabase.from('deposits').update({
+          status: 'REJECTED',
+          admin_note: deposit.adminNote,
+          reviewed_at: deposit.reviewedAt
+        }).eq('id', deposit.id);
+        if (error) console.error('[DepositManager] Supabase reject sync error:', error.message);
+      } catch (e) {
+        console.error('[DepositManager] Supabase reject sync failed:', e.message);
+      }
     }
 
     return deposit;
