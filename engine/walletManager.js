@@ -790,9 +790,9 @@ class WalletManager {
       }
     }
 
-    // Credit pot to winner (20% platform fee on winnings / profit)
+    // Credit pot to winner (13% platform fee on winnings / profit)
     const profit = Math.max(0, effectivePot - effectiveStake);
-    const platformRake = Math.floor(profit * 0.20);
+    const platformRake = Math.floor(profit * 0.13);
     const netWin = effectivePot - platformRake;
 
     winnerWallet.balance += netWin;

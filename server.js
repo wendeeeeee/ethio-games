@@ -622,7 +622,7 @@ function recordRecentWinner(room, gameType) {
     : (wObj ? wObj.name : 'ተጫዋች');
   const pot = Number(room.pot) || 0;
   const stake = Number(room.stakeAmount) || 0;
-  const rake = Math.floor(Math.max(0, pot - stake) * 0.20);
+  const rake = Math.floor(Math.max(0, pot - stake) * 0.13);
   const netWin = pot - rake;
   recentWinners.unshift({
     roomId: room.roomId,
@@ -752,9 +752,19 @@ io.on('connection', (socket) => {
       }
       if (r.status === 'WAITING' && r.creator && r.creator.id === userId) {
         if (r.expireTimeout) clearTimeout(r.expireTimeout);
+        r.clearAllTimers();
         r.status = 'EXPIRED';
         walletManager.refundEscrow(r.roomId);
-        io.to(rId).emit('room_expired', { roomId: rId, message: 'ℹ️ ሌላ ጨዋታ ስለገባህ የፈጠርከው ጨዋታ ተሰርዟል።' });
+        // Notify other players in this room (NOT the user joining the new room)
+        for (const p of r.players) {
+          if (p && p.socketId && p.id !== userId) {
+            io.to(p.socketId).emit('room_expired', { roomId: rId, message: 'ℹ️ ጨዋታው ተሰርዟል (ፈጣሪው ሌላ ጨዋታ ገብቷል)።' });
+          }
+        }
+        // Clear the leaving user's socketPlayerMap for this old room
+        socketPlayerMap.forEach((pInfo, sId) => {
+          if (pInfo.userId === userId && pInfo.roomId === rId) pInfo.roomId = null;
+        });
         rooms.delete(rId);
         io.emit('rooms_updated');
       }
@@ -766,9 +776,19 @@ io.on('connection', (socket) => {
       }
       if (r.status === 'WAITING' && r.creator && r.creator.id === userId) {
         if (r.expireTimeout) clearTimeout(r.expireTimeout);
+        r.clearAllTimers();
         r.status = 'EXPIRED';
         walletManager.refundEscrow(r.roomId);
-        io.to(rId).emit('room_expired', { roomId: rId, message: 'ℹ️ ሌላ ጨዋታ ስለገባህ የፈጠርከው ጨዋታ ተሰርዟል።' });
+        // Notify other players in this room (NOT the user joining the new room)
+        for (const p of r.players) {
+          if (p && p.socketId && p.id !== userId) {
+            io.to(p.socketId).emit('room_expired', { roomId: rId, message: 'ℹ️ ጨዋታው ተሰርዟል (ፈጣሪው ሌላ ጨዋታ ገብቷል)።' });
+          }
+        }
+        // Clear the leaving user's socketPlayerMap for this old room
+        socketPlayerMap.forEach((pInfo, sId) => {
+          if (pInfo.userId === userId && pInfo.roomId === rId) pInfo.roomId = null;
+        });
         sekaRooms.delete(rId);
         io.emit('rooms_updated');
       }
