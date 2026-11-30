@@ -547,7 +547,8 @@
     </div>
     <div class="header-actions">
       <button class="btn-secondary" id="refreshBtn" title="እንደገና ጫን">🔄 Refresh</button>
-      <button class="btn-secondary" id="fixAllApprovedBtn" title="ቀድሞ approve ሆነው PENDING የሚያሳዩትን Fix" style="background: #059669; color: #fff; font-weight: 800;">🔧 Fix All Approved</button>
+      <button class="btn-secondary" id="fixAllApprovedBtn" title="ቀድሞ approve ሆነው PENDING የሚያሳዩትን Fix"
+        style="background: #059669; color: #fff; font-weight: 800;">🔧 Fix All Approved</button>
       <a href="/" class="btn-secondary" title="ወደ ጨዋታው ተመለስ">🎮 Game</a>
       <button class="btn-secondary" id="logoutBtn" style="color: #ef4444;" title="ውጣ">🚪</button>
     </div>
@@ -709,6 +710,7 @@
           localStorage.setItem('conquer_admin_user', username);
           authOverlay.style.display = 'none';
           loadDeposits();
+          loadWithdrawals();
           loadUsers();
         } else {
           authErr.textContent = 'የተሳሳተ Username ወይም Password ነው!';
@@ -738,6 +740,7 @@
           localStorage.setItem('conquer_admin_key', adminKey);
           authOverlay.style.display = 'none';
           loadDeposits();
+          loadWithdrawals();
           loadUsers();
         } else {
           authErr.style.display = 'block';

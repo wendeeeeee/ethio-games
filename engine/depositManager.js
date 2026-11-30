@@ -133,19 +133,24 @@ class DepositManager {
     this.deposits.unshift(newDeposit);
     this._saveToFile();
 
-    // Fire-and-forget sync to Supabase if table exists
+    // Sync to Supabase (await to ensure it persists)
     if (this.hasSupabaseTable !== false) {
-      supabase.from('deposits').insert({
-        id: newDeposit.id,
-        user_id: newDeposit.userId,
-        user_name: newDeposit.userName,
-        user_phone: newDeposit.userPhone,
-        amount: newDeposit.amount,
-        method: newDeposit.method,
-        transaction_id: newDeposit.transactionId,
-        status: newDeposit.status,
-        created_at: newDeposit.createdAt
-      }).then(() => { }).catch(() => { });
+      try {
+        const { error } = await supabase.from('deposits').insert({
+          id: newDeposit.id,
+          user_id: newDeposit.userId,
+          user_name: newDeposit.userName,
+          user_phone: newDeposit.userPhone,
+          amount: newDeposit.amount,
+          method: newDeposit.method,
+          transaction_id: newDeposit.transactionId,
+          status: newDeposit.status,
+          created_at: newDeposit.createdAt
+        });
+        if (error) console.error('[DepositManager] Supabase insert error:', error.message);
+      } catch (e) {
+        console.error('[DepositManager] Supabase insert failed:', e.message);
+      }
     }
 
     return newDeposit;

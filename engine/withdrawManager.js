@@ -109,18 +109,23 @@ class WithdrawManager {
     this._saveToFile();
 
     if (this.hasSupabaseTable !== false) {
-      supabase.from('withdrawals').insert({
-        id: newWithdraw.id,
-        user_id: newWithdraw.userId,
-        user_name: newWithdraw.userName,
-        user_phone: newWithdraw.userPhone,
-        amount: newWithdraw.amount,
-        method: newWithdraw.method,
-        account_number: newWithdraw.accountNumber,
-        account_name: newWithdraw.accountName,
-        status: newWithdraw.status,
-        created_at: newWithdraw.createdAt
-      }).then(() => {}).catch(() => {});
+      try {
+        const { error } = await supabase.from('withdrawals').insert({
+          id: newWithdraw.id,
+          user_id: newWithdraw.userId,
+          user_name: newWithdraw.userName,
+          user_phone: newWithdraw.userPhone,
+          amount: newWithdraw.amount,
+          method: newWithdraw.method,
+          account_number: newWithdraw.accountNumber,
+          account_name: newWithdraw.accountName,
+          status: newWithdraw.status,
+          created_at: newWithdraw.createdAt
+        });
+        if (error) console.error('[WithdrawManager] Supabase insert error:', error.message);
+      } catch (e) {
+        console.error('[WithdrawManager] Supabase insert failed:', e.message);
+      }
     }
 
     return newWithdraw;
