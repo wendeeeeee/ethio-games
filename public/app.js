@@ -1289,38 +1289,27 @@ socket.on('recent_winners_updated', (list) => {
   renderRecentWinners(list);
 });
 
-function escapeHtmlSafe(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function renderOnlinePlayers(data) {
   if (!data) return;
-  const onlineEl = document.getElementById('onlineTotalCount');
-  const playingEl = document.getElementById('playingTotalCount');
-  const listEl = document.getElementById('livePlayingList');
-  if (onlineEl) onlineEl.textContent = Number(data.onlineCount || 0).toLocaleString();
-  if (playingEl) playingEl.textContent = Number(data.playingCount || 0).toLocaleString();
+  const sekaByStake = data.sekaByStake || {};
+  const conquerByStake = data.conquerByStake || {};
 
-  if (!listEl) return;
-  const rooms = Array.isArray(data.playingRooms) ? data.playingRooms : [];
-  if (rooms.length === 0) {
-    listEl.innerHTML = '<div class="live-empty-msg">አሁን እየተጫወተ ያለ የለም — ጨዋታ ይፍጠሩ!</div>';
-    return;
-  }
+  document.querySelectorAll('.stake-chip[data-game][data-stake]').forEach(chip => {
+    const game = chip.getAttribute('data-game');
+    const stake = chip.getAttribute('data-stake');
+    const badge = chip.querySelector('.stake-live-badge');
+    if (!badge) return;
 
-  listEl.innerHTML = rooms.map(r => {
-    const icon = r.gameType === 'SEKA' ? '🃏 ሴካ' : '👑 ኮንከር';
-    const names = (r.players || []).map(p => escapeHtmlSafe(p.name)).join(' vs ');
-    const stakeText = (r.isBot || !r.stakeAmount) ? '🤖 ነጻ ልምምድ' : `${Number(r.stakeAmount).toLocaleString()} ETB`;
-    return `<div class="live-playing-row">
-      <span class="live-playing-names">${icon} • ${names}</span>
-      <span class="live-playing-stake">${stakeText}</span>
-    </div>`;
-  }).join('');
+    const map = game === 'seka' ? sekaByStake : conquerByStake;
+    const count = Number(map[stake] || 0);
+    if (count > 0) {
+      badge.textContent = `🟢 ${count}`;
+      badge.style.display = 'inline-block';
+    } else {
+      badge.textContent = '';
+      badge.style.display = 'none';
+    }
+  });
 }
 
 async function loadOnlinePlayers() {
@@ -1767,7 +1756,7 @@ const DEPOSIT_METHODS = {
     name: 'Telebirr',
     phone: '0960995213',
     accountName: 'Wendosen',
-    instruction: 'በቴሌብር መተግበሪያ የፈለጉትን ያህል ብር ወደ <strong>0960995213</strong> (Wendosen) ይላኩ። ከዚያ የቴሌብር SMS መልዕክቱን ሙሉ በሙሉ ከታች ይለጥፉ (Paste)።'
+    instruction: '<div style="font-weight: 800; color: #166534; margin-bottom: 4px;">📌 እንዴት ዲፖዚት ማድረግ ይቻላል?</div><div>1️⃣ <strong>0960995213</strong>-ን ኮፒ አድርገው በቴሌብር የፈለጉትን ብር (ቢያንስ 10 ETB) ይላኩ።</div><div>2️⃣ ቴሌብር የላከልዎትን <strong>ሙሉ SMS መልዕክት</strong> Copy አድርገው ከታች <strong>«📋 ለጥፍ»</strong> ይጫኑ — ሲስተሙ ብሩን እና Transaction ID-ውን በራሱ ያወጣዋል።</div><div>3️⃣ <strong>«አስገባ»</strong> ይጫኑ — Admin ሲያረጋግጥ Balance-ዎ ወዲያው ይጨመራል።</div>'
   }
 };
 

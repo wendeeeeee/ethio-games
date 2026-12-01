@@ -497,6 +497,8 @@ body.in-game .app-header .wallet-badge {
 }
 
 .stake-chip {
+  position: relative;
+  overflow: visible;
   background: #f1f5f9;
   border: 1.5px solid #cbd5e1;
   color: #334155;
@@ -506,6 +508,23 @@ body.in-game .app-header .wallet-badge {
   border-radius: 16px;
   cursor: pointer;
   transition: all 0.15s ease;
+}
+
+.stake-live-badge {
+  position: absolute;
+  top: -10px;
+  right: -5px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .stake-chip:hover,
@@ -4301,109 +4320,6 @@ body.in-game .user-profile-badge {
 .deposit-parsed-preview strong {
   font-weight: 800;
   color: #047857;
-}
-
-/* Live Online & Currently Playing Card */
-.live-online-card {
-  margin-top: 18px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  border-radius: 16px;
-  padding: 14px 16px;
-  backdrop-filter: blur(8px);
-  text-align: left;
-}
-
-.live-online-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.live-online-stats {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  color: #e2e8f0;
-  flex-wrap: wrap;
-}
-
-.live-online-stats strong {
-  color: #4ade80;
-  font-weight: 800;
-}
-
-.live-sep {
-  color: #64748b;
-}
-
-.live-dot-pulse {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #22c55e;
-  box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
-  animation: livePulse 1.8s infinite;
-  display: inline-block;
-}
-
-@keyframes livePulse {
-  0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.65); }
-  70% { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
-}
-
-.live-tag {
-  font-size: 10px;
-  font-weight: 800;
-  color: #052e16;
-  background: #4ade80;
-  padding: 2px 8px;
-  border-radius: 999px;
-  letter-spacing: 0.5px;
-}
-
-.live-playing-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.live-playing-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 11px;
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid rgba(71, 85, 105, 0.45);
-  border-radius: 10px;
-  font-size: 13px;
-  color: #f8fafc;
-}
-
-.live-playing-names {
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.live-playing-stake {
-  font-size: 12px;
-  font-weight: 800;
-  color: #fbbf24;
-  white-space: nowrap;
-}
-
-.live-empty-msg {
-  font-size: 12px;
-  color: #94a3b8;
-  text-align: center;
-  padding: 6px 0;
 }
 
 .simple-paste-btn {

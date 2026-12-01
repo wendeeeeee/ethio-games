@@ -311,6 +311,98 @@ app.post('/api/admin/user/credit', async (req, res) => {
   }
 });
 
+// Admin: Direct Debit / Deduct balance from a user
+app.post('/api/admin/user/debit', async (req, res) => {
+  const { userId, amount, adminKey, note } = req.body;
+  if (!isAdminAuthorized(adminKey)) {
+    return res.status(403).json({ success: false, message: 'Unauthorized. Invalid admin key.' });
+  }
+  const num = Number(amount);
+  if (!userId || !Number.isFinite(num) || !Number.isInteger(num) || num < 1 || num > 100000) {
+    return res.status(400).json({ success: false, message: 'እባክዎ ትክክለኛ የብር መጠን ያስገቡ (1 - 100,000 ETB ሙሉ ቁጥር)' });
+  }
+
+  try {
+    const loaded = await walletManager.getWalletAsync(userId);
+    if (!loaded || walletManager._isBot(userId)) {
+      return res.status(404).json({ success: false, message: 'ተጫዋቹ አልተገኘም' });
+    }
+    if ((Number(loaded.balance) || 0) < num) {
+      return res.status(400).json({
+        success: false,
+        message: `⚠️ የተጫዋቹ ሂሳብ (${Number(loaded.balance || 0).toLocaleString()} ETB) ከ ${num.toLocaleString()} ETB ያነሰ ነው!`
+      });
+    }
+
+    const resWithdraw = walletManager.withdraw(userId, num);
+    if (!resWithdraw || !resWithdraw.success) {
+      return res.status(400).json({ success: false, message: (resWithdraw && resWithdraw.message) || 'በቂ ሂሳብ የለም' });
+    }
+    await walletManager._saveBalanceToDb(userId);
+
+    if (note) {
+      try {
+        await supabase.from('transactions').insert({
+          user_id: userId,
+          type: 'ADMIN_DEBIT',
+          amount: -num,
+          description: `Admin debit ${num} ETB: ${String(note).trim()}`
+        });
+      } catch (e) { }
+    }
+
+    io.emit(`wallet_${userId}`, resWithdraw.wallet);
+    broadcastWallet(userId);
+
+    res.json({ success: true, wallet: resWithdraw.wallet });
+  } catch (err) {
+    console.error('[Admin Debit] Error:', err.message);
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// Admin: Live playing & waiting rooms (including Free Bot games)
+app.get('/api/admin/live-players', (req, res) => {
+  const adminKey = req.query.adminKey || req.headers['x-admin-key'];
+  if (!isAdminAuthorized(adminKey)) {
+    return res.status(403).json({ success: false, message: 'Unauthorized' });
+  }
+  const data = getOnlinePlayersData();
+  const waitingRooms = [];
+  rooms.forEach((r) => {
+    if (r && r.status === 'WAITING') {
+      waitingRooms.push({
+        roomId: r.roomId,
+        gameType: 'CONQUER',
+        stakeAmount: r.stakeAmount || 0,
+        players: (r.players || []).map(p => ({ name: p.name || 'Player', isBot: false }))
+      });
+    }
+  });
+  sekaRooms.forEach((r) => {
+    if (r && r.status === 'WAITING') {
+      waitingRooms.push({
+        roomId: r.roomId,
+        gameType: 'SEKA',
+        stakeAmount: r.stakeAmount || 0,
+        players: (r.players || []).map(p => ({ name: p.name || 'Player', isBot: false }))
+      });
+    }
+  });
+  const playingRooms = data.playingRooms || [];
+  const botGamesCount = playingRooms.filter(r => r.isBot).length;
+  const realGamesCount = playingRooms.length - botGamesCount;
+  res.json({
+    success: true,
+    onlineCount: data.onlineCount,
+    playingCount: data.playingCount,
+    botGamesCount,
+    realGamesCount,
+    playingRooms,
+    waitingRooms
+  });
+});
+
 // Admin: List pending deposits
 // Admin: Get all registered users and their balances
 app.get('/api/admin/users', async (req, res) => {
@@ -645,6 +737,8 @@ app.get('/api/recent-winners', (req, res) => {
 
 function getOnlinePlayersData() {
   const playingRooms = [];
+  const conquerByStake = {};
+  const sekaByStake = {};
   let playingCount = 0;
 
   rooms.forEach((room) => {
@@ -655,10 +749,14 @@ function getOnlinePlayersData() {
       }));
       const humanCount = players.filter(p => !p.isBot).length;
       playingCount += humanCount;
+      const stake = Number(room.stakeAmount) || 0;
+      if (!room.isFreeBot && stake > 0 && humanCount > 0) {
+        conquerByStake[stake] = (conquerByStake[stake] || 0) + humanCount;
+      }
       playingRooms.push({
         roomId: room.roomId,
         gameType: 'CONQUER',
-        stakeAmount: room.stakeAmount || 0,
+        stakeAmount: stake,
         isBot: !!room.isFreeBot,
         players
       });
@@ -673,10 +771,14 @@ function getOnlinePlayersData() {
       }));
       const humanCount = players.filter(p => !p.isBot).length;
       playingCount += humanCount;
+      const stake = Number(room.stakeAmount) || 0;
+      if (!room.isFreeBot && stake > 0 && humanCount > 0) {
+        sekaByStake[stake] = (sekaByStake[stake] || 0) + humanCount;
+      }
       playingRooms.push({
         roomId: room.roomId,
         gameType: 'SEKA',
-        stakeAmount: room.stakeAmount || 0,
+        stakeAmount: stake,
         isBot: !!room.isFreeBot,
         players
       });
@@ -692,6 +794,8 @@ function getOnlinePlayersData() {
   return {
     onlineCount,
     playingCount,
+    conquerByStake,
+    sekaByStake,
     playingRooms
   };
 }
@@ -869,9 +973,25 @@ io.on('connection', (socket) => {
     const room = rooms.get(roomId);
     if (!room || room.status === 'EXPIRED') return socket.emit('error_msg', 'Room expired or not found');
 
+    // Ensure creator is still connected before locking escrow
+    const creatorSock = room.creator && room.creator.socketId ? io.sockets.sockets.get(room.creator.socketId) : null;
+    if (room.status === 'WAITING' && (!creatorSock || !creatorSock.connected)) {
+      if (room.expireTimeout) clearTimeout(room.expireTimeout);
+      room.clearAllTimers();
+      room.status = 'EXPIRED';
+      walletManager.refundEscrow(room.roomId);
+      rooms.delete(roomId);
+      io.emit('rooms_updated');
+      return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+    }
+
     const prep = prepareUserToJoinRoom(userId, roomId);
     if (prep.blocked) return socket.emit('error_msg', prep.message);
 
+    // Preload wallets for all participants before lockEscrow runs
+    for (const p of (room.players || [])) {
+      if (p && p.id) await walletManager.getWalletAsync(p.id);
+    }
     const userWallet = await walletManager.getWalletAsync(userId);
     const requiredBalance = room.doubleEnabled ? room.stakeAmount * 2 : room.stakeAmount;
     if (!userWallet || userWallet.balance < requiredBalance) {
@@ -887,6 +1007,28 @@ io.on('connection', (socket) => {
     if (room.players.length >= room.maxPlayers && room.expireTimeout) {
       clearTimeout(room.expireTimeout);
       room.expireTimeout = null;
+    }
+
+    // Safety timer: if Joiner never chooses Joker High/Low within 60s, refund escrow & expire
+    if (room.status === 'CUTTING_JOKER' && !room._cuttingIdleTimeout) {
+      room._cuttingIdleTimeout = setTimeout(() => {
+        if (room.status !== 'CUTTING_JOKER') return;
+        room.clearAllTimers();
+        room.status = 'EXPIRED';
+        walletManager.refundEscrow(room.roomId);
+        for (const p of (room.players || [])) {
+          if (p && p.id) broadcastWallet(p.id);
+          if (p && p.socketId) {
+            io.to(p.socketId).emit('room_expired', {
+              roomId: room.roomId,
+              message: '⏳ በ 60 ሰከንድ ውስጥ ጆከር ስላልተቆረጠ ጨዋታው ተሰርዞ ብሩ ተመልሷል።'
+            });
+          }
+        }
+        rooms.delete(room.roomId);
+        io.emit('rooms_updated');
+        broadcastOnlinePlayers();
+      }, 60 * 1000);
     }
 
     socketPlayerMap.set(socket.id, { userId, name, roomId });
@@ -933,6 +1075,7 @@ io.on('connection', (socket) => {
   socket.on('cut_joker', ({ roomId, userId }) => {
     const room = rooms.get(roomId);
     if (!room) return;
+    if (room._cuttingIdleTimeout) { clearTimeout(room._cuttingIdleTimeout); room._cuttingIdleTimeout = null; }
     const res = room.cutJoker(userId);
     if (!res.success) return socket.emit('error_msg', res.message);
     broadcastRoomUpdate(room);
@@ -942,6 +1085,7 @@ io.on('connection', (socket) => {
   socket.on('set_joker_high_low', ({ roomId, userId, choice }) => {
     const room = rooms.get(roomId);
     if (!room) return;
+    if (room._cuttingIdleTimeout) { clearTimeout(room._cuttingIdleTimeout); room._cuttingIdleTimeout = null; }
     const res = room.setJokerHighLow(userId, choice);
     if (!res.success) return socket.emit('error_msg', res.message);
     broadcastRoomUpdate(room);
@@ -1129,9 +1273,25 @@ io.on('connection', (socket) => {
     const room = sekaRooms.get(roomId);
     if (!room || room.status === 'EXPIRED') return socket.emit('error_msg', 'Seka room expired or not found');
 
+    // Ensure creator is still connected before locking escrow
+    const creatorSock = room.creator && room.creator.socketId ? io.sockets.sockets.get(room.creator.socketId) : null;
+    if (room.status === 'WAITING' && (!creatorSock || !creatorSock.connected)) {
+      if (room.expireTimeout) clearTimeout(room.expireTimeout);
+      room.clearAllTimers();
+      room.status = 'EXPIRED';
+      walletManager.refundEscrow(room.roomId);
+      sekaRooms.delete(roomId);
+      io.emit('rooms_updated');
+      return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+    }
+
     const prep = prepareUserToJoinRoom(userId, roomId);
     if (prep.blocked) return socket.emit('error_msg', prep.message);
 
+    // Preload wallets for all participants before lockEscrow runs
+    for (const p of (room.players || [])) {
+      if (p && p.id) await walletManager.getWalletAsync(p.id);
+    }
     const stake = room.stakeAmount || 100;
     const requiredBalance = room.doubleEnabled ? stake * 2 : stake;
     const userWallet = await walletManager.getWalletAsync(userId);

@@ -586,6 +586,9 @@
       <button class="tab-btn" data-tab="users" id="tabUsersBtn">
         👥 ተጫዋቾች (Users) <span class="tab-badge" id="usersBadge" style="display:none; background: #10b981;">0</span>
       </button>
+      <button class="tab-btn" data-tab="live" id="tabLiveBtn">
+        🎮 እየተጫወቱ ያሉ <span class="tab-badge" id="liveBadge" style="display:none; background: #3b82f6;">0</span>
+      </button>
     </div>
 
     <!-- Deposit List (Pending & History) -->
@@ -629,6 +632,25 @@
         </div>
       </div>
     </div>
+
+    <!-- Live Playing Users Panel (Real-Money & Free Bot Games) -->
+    <div id="livePlayersPanel" style="display: none; flex-direction: column; gap: 14px;">
+      <div
+        style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 14px 16px;">
+        <div>
+          <div style="font-weight: 800; font-size: 15px; color: #f8fafc;">🎮 አሁን እየተጫወቱ ያሉ (Real & ነጻ Bot)</div>
+          <div id="liveSummaryText" style="font-size: 12px; color: #94a3b8; margin-top: 2px;">🟢 0 ኦንላይን | 🎮 0 ጨዋታዎች</div>
+        </div>
+        <button id="refreshLiveBtn"
+          style="background: #334155; border: none; color: #cbd5e1; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;">🔄 Refresh</button>
+      </div>
+      <div class="deposit-list" id="livePlayersContainer">
+        <div class="empty-state">
+          <div class="empty-icon">🎮</div>
+          <div class="empty-text">አሁን እየተጫወተ ያለ የለም</div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="toast"></div>
@@ -658,12 +680,18 @@
     const tabAllBtn = document.getElementById('tabAllBtn');
     const tabWithdrawsBtn = document.getElementById('tabWithdrawsBtn');
     const tabUsersBtn = document.getElementById('tabUsersBtn');
+    const tabLiveBtn = document.getElementById('tabLiveBtn');
     const pendingBadge = document.getElementById('pendingBadge');
     const withdrawBadge = document.getElementById('withdrawBadge');
     const usersBadge = document.getElementById('usersBadge');
+    const liveBadge = document.getElementById('liveBadge');
     const withdrawalsList = document.getElementById('withdrawalsList');
     let withdrawalsData = [];
     const usersPanel = document.getElementById('usersPanel');
+    const livePlayersPanel = document.getElementById('livePlayersPanel');
+    const livePlayersContainer = document.getElementById('livePlayersContainer');
+    const liveSummaryText = document.getElementById('liveSummaryText');
+    const refreshLiveBtn = document.getElementById('refreshLiveBtn');
     const usersListContainer = document.getElementById('usersListContainer');
     const usersSummaryText = document.getElementById('usersSummaryText');
     const usersSearchInput = document.getElementById('usersSearchInput');
@@ -712,6 +740,7 @@
           loadDeposits();
           loadWithdrawals();
           loadUsers();
+          loadLivePlayers();
         } else {
           authErr.textContent = 'የተሳሳተ Username ወይም Password ነው!';
           authErr.style.display = 'block';
@@ -742,6 +771,7 @@
           loadDeposits();
           loadWithdrawals();
           loadUsers();
+          loadLivePlayers();
         } else {
           authErr.style.display = 'block';
           localStorage.removeItem('conquer_admin_key');
@@ -758,56 +788,124 @@
       pinInput.value = '';
     });
 
+    function setActiveTab(tab) {
+      currentTab = tab;
+      tabPendingBtn.classList.toggle('active', tab === 'pending');
+      tabAllBtn.classList.toggle('active', tab === 'all');
+      if (tabWithdrawsBtn) tabWithdrawsBtn.classList.toggle('active', tab === 'withdraws');
+      if (tabUsersBtn) tabUsersBtn.classList.toggle('active', tab === 'users');
+      if (tabLiveBtn) tabLiveBtn.classList.toggle('active', tab === 'live');
+      depositList.style.display = (tab === 'pending' || tab === 'all') ? 'flex' : 'none';
+      if (withdrawalsList) withdrawalsList.style.display = tab === 'withdraws' ? 'flex' : 'none';
+      if (usersPanel) usersPanel.style.display = tab === 'users' ? 'flex' : 'none';
+      if (livePlayersPanel) livePlayersPanel.style.display = tab === 'live' ? 'flex' : 'none';
+    }
+
     tabPendingBtn.addEventListener('click', () => {
-      currentTab = 'pending';
-      tabPendingBtn.classList.add('active');
-      tabAllBtn.classList.remove('active');
-      if (tabWithdrawsBtn) tabWithdrawsBtn.classList.remove('active');
-      if (tabUsersBtn) tabUsersBtn.classList.remove('active');
-      depositList.style.display = 'flex';
-      if (withdrawalsList) withdrawalsList.style.display = 'none';
-      if (usersPanel) usersPanel.style.display = 'none';
+      setActiveTab('pending');
       renderDeposits();
     });
 
     tabAllBtn.addEventListener('click', () => {
-      currentTab = 'all';
-      tabAllBtn.classList.add('active');
-      tabPendingBtn.classList.remove('active');
-      if (tabWithdrawsBtn) tabWithdrawsBtn.classList.remove('active');
-      if (tabUsersBtn) tabUsersBtn.classList.remove('active');
-      depositList.style.display = 'flex';
-      if (withdrawalsList) withdrawalsList.style.display = 'none';
-      if (usersPanel) usersPanel.style.display = 'none';
+      setActiveTab('all');
       renderDeposits();
     });
 
     if (tabWithdrawsBtn) {
       tabWithdrawsBtn.addEventListener('click', () => {
-        currentTab = 'withdraws';
-        tabWithdrawsBtn.classList.add('active');
-        tabPendingBtn.classList.remove('active');
-        tabAllBtn.classList.remove('active');
-        if (tabUsersBtn) tabUsersBtn.classList.remove('active');
-        depositList.style.display = 'none';
-        if (withdrawalsList) withdrawalsList.style.display = 'flex';
-        if (usersPanel) usersPanel.style.display = 'none';
+        setActiveTab('withdraws');
         loadWithdrawals();
       });
     }
 
     if (tabUsersBtn) {
       tabUsersBtn.addEventListener('click', () => {
-        currentTab = 'users';
-        tabUsersBtn.classList.add('active');
-        tabPendingBtn.classList.remove('active');
-        tabAllBtn.classList.remove('active');
-        if (tabWithdrawsBtn) tabWithdrawsBtn.classList.remove('active');
-        depositList.style.display = 'none';
-        if (withdrawalsList) withdrawalsList.style.display = 'none';
-        if (usersPanel) usersPanel.style.display = 'flex';
+        setActiveTab('users');
         loadUsers();
       });
+    }
+
+    if (tabLiveBtn) {
+      tabLiveBtn.addEventListener('click', () => {
+        setActiveTab('live');
+        loadLivePlayers();
+      });
+    }
+
+    if (refreshLiveBtn) {
+      refreshLiveBtn.addEventListener('click', loadLivePlayers);
+    }
+
+    async function loadLivePlayers() {
+      if (!adminKey) return;
+      try {
+        const res = await fetch(`/api/admin/live-players?adminKey=${encodeURIComponent(adminKey)}`);
+        const data = await res.json();
+        if (data && data.success) {
+          renderLivePlayers(data);
+        }
+      } catch (e) { }
+    }
+
+    function renderLivePlayers(data) {
+      const playingRooms = Array.isArray(data.playingRooms) ? data.playingRooms : [];
+      const waitingRooms = Array.isArray(data.waitingRooms) ? data.waitingRooms : [];
+      const totalActive = playingRooms.length;
+
+      if (liveBadge) {
+        liveBadge.textContent = totalActive;
+        liveBadge.style.display = totalActive > 0 ? 'inline-block' : 'none';
+      }
+      if (liveSummaryText) {
+        const botCnt = Number(data.botGamesCount || playingRooms.filter(r => r.isBot).length);
+        const realCnt = playingRooms.length - botCnt;
+        liveSummaryText.textContent = `🟢 ${data.onlineCount || 0} ኦንላይን | 🎮 ${realCnt} Real ጨዋታዎች • 🤖 ${botCnt} ነጻ (Bot) • ⏳ ${waitingRooms.length} እየጠበቁ`;
+      }
+      if (!livePlayersContainer) return;
+
+      if (playingRooms.length === 0 && waitingRooms.length === 0) {
+        livePlayersContainer.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">🎮</div>
+            <div class="empty-text">አሁን እየተጫወተ ያለ ሰው የለም</div>
+          </div>`;
+        return;
+      }
+
+      const playingHtml = playingRooms.map(r => {
+        const icon = r.gameType === 'SEKA' ? '🃏 Seka' : '👑 Conquer';
+        const playersStr = (r.players || []).map(p => p.isBot ? `🤖 ${escapeHtml(p.name)}` : `👤 ${escapeHtml(p.name)}`).join(' vs ');
+        const stakeLabel = (r.isBot || !r.stakeAmount)
+          ? '<span style="color:#38bdf8; font-weight:800;">🤖 ነጻ (Bot)</span>'
+          : `<span style="color:#4ade80; font-weight:800;">${Number(r.stakeAmount).toLocaleString()} ETB</span>`;
+        return `
+          <div class="deposit-card" style="border-left: 4px solid ${r.isBot ? '#38bdf8' : '#10b981'};">
+            <div class="card-top">
+              <div class="card-user-info">
+                <div class="user-name">${icon} — ${playersStr}</div>
+                <div class="user-phone">Room: #${escapeHtml(r.roomId)} • 🟢 PLAYING</div>
+              </div>
+              <div class="amount-badge">${stakeLabel}</div>
+            </div>
+          </div>`;
+      }).join('');
+
+      const waitingHtml = waitingRooms.map(r => {
+        const icon = r.gameType === 'SEKA' ? '🃏 Seka' : '👑 Conquer';
+        const playersStr = (r.players || []).map(p => `👤 ${escapeHtml(p.name)}`).join(', ');
+        return `
+          <div class="deposit-card" style="border-left: 4px solid #f59e0b; opacity: 0.9;">
+            <div class="card-top">
+              <div class="card-user-info">
+                <div class="user-name">${icon} — ${playersStr}</div>
+                <div class="user-phone">Room: #${escapeHtml(r.roomId)} • ⏳ WAITING (ተጋጣሚ እየጠበቀ)</div>
+              </div>
+              <div class="amount-badge" style="color: #fbbf24;">${Number(r.stakeAmount || 0).toLocaleString()} ETB</div>
+            </div>
+          </div>`;
+      }).join('');
+
+      livePlayersContainer.innerHTML = playingHtml + waitingHtml;
     }
 
     if (refreshUsersBtn) {
@@ -874,7 +972,7 @@
                 <th style="padding: 12px 14px;">Balance</th>
                 <th style="padding: 12px 14px;">Locked</th>
                 <th style="padding: 12px 14px;">የተመዘገበበት ቀን</th>
-                <th style="padding: 12px 14px;">ብር ጨምር</th>
+                <th style="padding: 12px 14px;">ብር ጨምር / ቀንስ</th>
               </tr>
             </thead>
             <tbody>
@@ -888,8 +986,9 @@
                     <td style="padding: 10px 14px; color: #4ade80; font-weight: 800;">${(Number(u.balance) || 0).toLocaleString()} ETB</td>
                     <td style="padding: 10px 14px; color: #fbbf24; font-weight: 700;">${(Number(u.locked) || 0).toLocaleString()} ETB</td>
                     <td style="padding: 10px 14px; color: #94a3b8; font-size: 12px;">${dateStr}</td>
-                    <td style="padding: 10px 14px;">
-                      <button type="button" onclick="creditUser('${u.id}', '${escapeHtml(u.name || 'Player')}')" style="background: #10b981; color: #fff; border: none; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap;">+ ብር ጨምር</button>
+                    <td style="padding: 10px 14px; display: flex; gap: 6px; flex-wrap: nowrap;">
+                      <button type="button" onclick="creditUser('${u.id}', '${escapeHtml(u.name || 'Player')}')" style="background: #10b981; color: #fff; border: none; padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap;">+ ብር ጨምር</button>
+                      <button type="button" onclick="debitUser('${u.id}', '${escapeHtml(u.name || 'Player')}', ${Number(u.balance) || 0})" style="background: #ef4444; color: #fff; border: none; padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap;">- ብር ቀንስ</button>
                     </td>
                   </tr>`;
       }).join('')}
@@ -914,6 +1013,7 @@
       loadDeposits();
       loadWithdrawals();
       loadUsers();
+      loadLivePlayers();
     });
 
     // Fix All Approved: marks all PENDING deposits AND withdrawals as APPROVED without crediting/double-processing
@@ -1198,6 +1298,35 @@
       }
     };
 
+    window.debitUser = async function (userId, userName, currentBal) {
+      const amtStr = prompt(`ከ ${userName} (አሁን ያለው: ${Number(currentBal || 0).toLocaleString()} ETB) ስንት ETB መቀነስ ይፈልጋሉ?`, '50');
+      if (amtStr === null) return;
+      const amt = Math.floor(Number(amtStr));
+      if (!Number.isFinite(amt) || amt < 1 || amt > 100000) {
+        alert('እባክዎ ትክክለኛ የብር መጠን ያስገቡ (1 - 100,000 ETB)');
+        return;
+      }
+      const note = prompt('ምክንያት (አማራጭ):', 'Admin adjustment') || '';
+      if (!confirm(`ከ ${userName} balance ላይ ${amt.toLocaleString()} ETB ይቀነስ?`)) return;
+
+      try {
+        const res = await fetch('/api/admin/user/debit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, amount: amt, adminKey, note })
+        });
+        const data = await res.json();
+        if (data && data.success) {
+          showToast(`💸 ከ ${userName} ${amt.toLocaleString()} ETB ተቀንሷል!`);
+          loadUsers();
+        } else {
+          alert(`ስህተት፡ ${(data && data.message) || 'Error'}`);
+        }
+      } catch (e) {
+        alert('የኔትወርክ ስህተት ተከስቷል');
+      }
+    };
+
     window.approveDeposit = async function (id) {
       const card = document.getElementById(`card_${id}`);
       if (!confirm('ይህ ተጠቃሚ ገንዘቡን በትክክል መላኩን አረጋግጠዋል? ወደ balance-ሱ ይጨመር?')) return;
@@ -1386,12 +1515,22 @@
       loadWithdrawals();
     });
 
+    socket.on('online_players_updated', () => {
+      loadLivePlayers();
+    });
+
+    socket.on('rooms_updated', () => {
+      loadLivePlayers();
+    });
+
     // Auto-poll every 10 seconds just in case
     setInterval(() => {
       loadDeposits();
       loadWithdrawals();
+      loadLivePlayers();
     }, 10000);
     setTimeout(loadWithdrawals, 800);
+    setTimeout(loadLivePlayers, 1000);
   </script>
 </body>
 
