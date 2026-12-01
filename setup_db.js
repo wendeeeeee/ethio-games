@@ -40,12 +40,30 @@ const statements = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     reviewed_at TIMESTAMPTZ DEFAULT NULL
   )`,
+  // Create withdrawals table
+  `CREATE TABLE IF NOT EXISTS withdrawals (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    user_name TEXT DEFAULT '',
+    user_phone TEXT DEFAULT '',
+    amount INTEGER NOT NULL DEFAULT 0,
+    method TEXT NOT NULL DEFAULT 'telebirr',
+    account_number TEXT NOT NULL,
+    account_name TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    payout_txn_id TEXT DEFAULT '',
+    admin_note TEXT DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reviewed_at TIMESTAMPTZ DEFAULT NULL
+  )`,
   // Indexes
   `CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone)`,
   `CREATE INDEX IF NOT EXISTS idx_deposits_user_id ON deposits(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_deposits_status ON deposits(status)`,
-  `CREATE INDEX IF NOT EXISTS idx_deposits_transaction_id ON deposits(transaction_id)`
+  `CREATE INDEX IF NOT EXISTS idx_deposits_transaction_id ON deposits(transaction_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_withdrawals_user_id ON withdrawals(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_withdrawals_status ON withdrawals(status)`
 ];
 
 (async () => {
@@ -58,18 +76,18 @@ const statements = [
     console.log('OK:', sql.substring(0, 60));
   }
 
-  // If RPC doesn't exist, we need to create tables via the Supabase Dashboard SQL editor.
-  // As a workaround, let's just try inserting a test user to see if the table exists or not.
+  // Check if users and withdrawals tables exist
   const { data: testData, error: testErr } = await supabase.from('users').select('count').limit(1);
-  if (testErr && testErr.message.includes('Could not find')) {
+  const { error: wdErr } = await supabase.from('withdrawals').select('id').limit(1);
+  if ((testErr && testErr.message.includes('Could not find')) || (wdErr && wdErr.message.includes('Could not find'))) {
     console.log('\n=====================================================');
-    console.log('Tables do NOT exist yet. Please create them in Supabase Dashboard:');
+    console.log('Missing table(s)! Please run this SQL in Supabase Dashboard:');
     console.log('Go to: https://supabase.com/dashboard/project/ujxkeexvkejaryjmyqdz/sql/new');
     console.log('=====================================================\n');
     console.log('Paste this SQL:\n');
     console.log(statements.join(';\n\n') + ';');
   } else {
-    console.log('Tables exist! Test result:', testData);
+    console.log('All tables exist (including withdrawals)! Test result:', testData);
   }
 
   process.exit(0);

@@ -11,6 +11,7 @@ class WithdrawManager {
   constructor() {
     this.withdrawals = [];
     this.hasSupabaseTable = null; // null = untested, true/false
+    this._lastRefreshAt = 0;
     this._loadFromFile();
     this._initSupabaseCheck();
   }
@@ -34,22 +35,47 @@ class WithdrawManager {
     }
   }
 
+  _mergeRecord(map, record) {
+    const id = String(record.id);
+    if (!map.has(id)) {
+      map.set(id, record);
+    } else {
+      const local = map.get(id);
+      if (local.status !== record.status || (!local.accountName && record.accountName)) {
+        local.status = record.status;
+        local.adminNote = record.adminNote || local.adminNote;
+        local.payoutTxnId = record.payoutTxnId || local.payoutTxnId;
+        local.reviewedAt = record.reviewedAt || local.reviewedAt;
+        local.accountName = record.accountName || local.accountName;
+      }
+    }
+  }
+
   async _initSupabaseCheck() {
+    await this.refreshFromSupabase(true);
+  }
+
+  async refreshFromSupabase(force = false) {
+    const now = Date.now();
+    if (!force && now - this._lastRefreshAt < 2500) return;
+    this._lastRefreshAt = now;
+
+    const map = new Map();
+    this.withdrawals.forEach(w => map.set(String(w.id), w));
+    let mergedAny = false;
+
+    // 1. Primary: withdrawals table
     try {
-      const { error } = await supabase.from('withdrawals').select('id').limit(1);
+      const { data: remote, error } = await supabase
+        .from('withdrawals')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
       if (!error) {
         this.hasSupabaseTable = true;
-        const { data: remote } = await supabase
-          .from('withdrawals')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(200);
         if (remote && remote.length > 0) {
-          const map = new Map();
-          this.withdrawals.forEach(w => map.set(String(w.id), w));
           remote.forEach(r => {
-            const id = String(r.id);
-            const remoteRecord = {
+            this._mergeRecord(map, {
               id: r.id,
               userId: r.user_id,
               userName: r.user_name || '',
@@ -63,22 +89,9 @@ class WithdrawManager {
               adminNote: r.admin_note || '',
               createdAt: r.created_at,
               reviewedAt: r.reviewed_at
-            };
-            if (!map.has(id)) {
-              map.set(id, remoteRecord);
-            } else {
-              // Always use Supabase status as source of truth
-              const local = map.get(id);
-              if (local.status !== r.status) {
-                local.status = r.status;
-                local.adminNote = r.admin_note || local.adminNote;
-                local.payoutTxnId = r.payout_txn_id || local.payoutTxnId;
-                local.reviewedAt = r.reviewed_at || local.reviewedAt;
-              }
-            }
+            });
           });
-          this.withdrawals = Array.from(map.values()).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-          this._saveToFile();
+          mergedAny = true;
         }
       } else {
         this.hasSupabaseTable = false;
@@ -86,6 +99,83 @@ class WithdrawManager {
     } catch (e) {
       this.hasSupabaseTable = false;
     }
+
+    // 2. Backup: transactions table (type = 'WITHDRAW_REQ') in case withdrawals table doesn't exist or had insert error
+    try {
+      const { data: txRows, error: txErr } = await supabase
+        .from('transactions')
+        .select('*')
+        .eq('type', 'WITHDRAW_REQ')
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (!txErr && Array.isArray(txRows) && txRows.length > 0) {
+        txRows.forEach(t => {
+          if (!t.room_id) return;
+          let meta = {};
+          try {
+            meta = JSON.parse(t.description || '{}');
+          } catch (e) { }
+          this._mergeRecord(map, {
+            id: t.room_id,
+            userId: t.user_id,
+            userName: meta.userName || '',
+            userPhone: meta.userPhone || '',
+            amount: t.amount,
+            method: meta.method || 'telebirr',
+            accountNumber: meta.accountNumber || '',
+            accountName: meta.accountName || '',
+            status: meta.status || 'PENDING',
+            payoutTxnId: meta.payoutTxnId || '',
+            adminNote: meta.adminNote || '',
+            createdAt: t.created_at,
+            reviewedAt: meta.reviewedAt || null
+          });
+        });
+        mergedAny = true;
+      }
+    } catch (e) { }
+
+    if (mergedAny) {
+      this.withdrawals = Array.from(map.values()).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      this._saveToFile();
+    }
+  }
+
+  _buildBackupDesc(w) {
+    return JSON.stringify({
+      userName: w.userName || '',
+      userPhone: w.userPhone || '',
+      method: w.method || 'telebirr',
+      accountNumber: w.accountNumber || '',
+      accountName: w.accountName || '',
+      status: w.status || 'PENDING',
+      payoutTxnId: w.payoutTxnId || '',
+      adminNote: w.adminNote || '',
+      reviewedAt: w.reviewedAt || null
+    });
+  }
+
+  async _syncBackupTransaction(w, isInsert = false) {
+    try {
+      if (isInsert) {
+        const { error } = await supabase.from('transactions').insert({
+          user_id: w.userId,
+          type: 'WITHDRAW_REQ',
+          amount: w.amount,
+          room_id: w.id,
+          description: this._buildBackupDesc(w),
+          created_at: w.createdAt
+        });
+        if (error) console.error('[WithdrawManager] Backup transaction insert error:', error.message);
+      } else {
+        const { error } = await supabase
+          .from('transactions')
+          .update({ description: this._buildBackupDesc(w) })
+          .eq('type', 'WITHDRAW_REQ')
+          .eq('room_id', w.id);
+        if (error) console.error('[WithdrawManager] Backup transaction update error:', error.message);
+      }
+    } catch (e) { }
   }
 
   async createWithdraw({ userId, userName = '', userPhone = '', amount, method = 'telebirr', accountNumber, accountName = '' }) {
@@ -108,6 +198,7 @@ class WithdrawManager {
     this.withdrawals.unshift(newWithdraw);
     this._saveToFile();
 
+    let savedPrimary = false;
     if (this.hasSupabaseTable !== false) {
       try {
         const { error } = await supabase.from('withdrawals').insert({
@@ -122,10 +213,19 @@ class WithdrawManager {
           status: newWithdraw.status,
           created_at: newWithdraw.createdAt
         });
-        if (error) console.error('[WithdrawManager] Supabase insert error:', error.message);
+        if (!error) {
+          savedPrimary = true;
+        } else {
+          console.error('[WithdrawManager] Supabase insert error:', error.message);
+        }
       } catch (e) {
         console.error('[WithdrawManager] Supabase insert failed:', e.message);
       }
+    }
+
+    // Always write backup row in transactions table if primary failed or as guaranteed fallback
+    if (!savedPrimary) {
+      await this._syncBackupTransaction(newWithdraw, true);
     }
 
     return newWithdraw;
@@ -148,7 +248,11 @@ class WithdrawManager {
   }
 
   async approveWithdraw(id, payoutTxnId = '', adminNote = '') {
-    const w = this.getWithdrawById(id);
+    let w = this.getWithdrawById(id);
+    if (!w) {
+      await this.refreshFromSupabase(true);
+      w = this.getWithdrawById(id);
+    }
     if (!w) throw new Error('Withdraw request not found');
     if (w.status !== 'PENDING') throw new Error(`Withdraw already ${w.status}`);
 
@@ -172,12 +276,17 @@ class WithdrawManager {
         console.error('[WithdrawManager] Supabase approve failed:', e.message);
       }
     }
+    await this._syncBackupTransaction(w, false);
 
     return w;
   }
 
   async rejectWithdraw(id, adminNote = '') {
-    const w = this.getWithdrawById(id);
+    let w = this.getWithdrawById(id);
+    if (!w) {
+      await this.refreshFromSupabase(true);
+      w = this.getWithdrawById(id);
+    }
     if (!w) throw new Error('Withdraw request not found');
     if (w.status !== 'PENDING') throw new Error(`Withdraw already ${w.status}`);
 
@@ -199,6 +308,7 @@ class WithdrawManager {
         console.error('[WithdrawManager] Supabase reject failed:', e.message);
       }
     }
+    await this._syncBackupTransaction(w, false);
 
     return w;
   }
@@ -211,23 +321,24 @@ class WithdrawManager {
       w.status = 'APPROVED';
       w.adminNote = w.adminNote || 'Bulk re-approved (status fix)';
       w.reviewedAt = w.reviewedAt || new Date().toISOString();
-      results.push({ id: w.id, userId: w.userId, amount: w.amount });
+      results.push(w);
     }
     this._saveToFile();
 
-    if (this.hasSupabaseTable !== false && results.length > 0) {
-      for (const item of results) {
+    for (const w of results) {
+      if (this.hasSupabaseTable !== false) {
         try {
           await supabase.from('withdrawals').update({
             status: 'APPROVED',
-            admin_note: 'Bulk re-approved (status fix)',
-            reviewed_at: new Date().toISOString()
-          }).eq('id', item.id);
+            admin_note: w.adminNote,
+            reviewed_at: w.reviewedAt
+          }).eq('id', w.id);
         } catch (e) { }
       }
+      await this._syncBackupTransaction(w, false);
     }
 
-    return results;
+    return results.map(w => ({ id: w.id, userId: w.userId, amount: w.amount }));
   }
 }
 

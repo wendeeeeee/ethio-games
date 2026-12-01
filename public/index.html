@@ -8,7 +8,7 @@
   <title>CONQUER - Ethiopian Card Betting Game</title>
   <!-- Telegram Web App SDK (Enables seamless Telegram Mini App mode) -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="styles.css?v=68">
+  <link rel="stylesheet" href="styles.css?v=69">
 </head>
 
 <body>
@@ -84,6 +84,22 @@
           <div class="home-card-title">ሴካ (Seka)</div>
           <div class="home-card-desc"> ካርታ • ፈጣን ውርርድ</div>
           <div class="home-card-btn active-btn">🃏 ሴካ ተጫወት (Play Seka) →</div>
+        </div>
+      </div>
+
+      <!-- LIVE ONLINE & CURRENTLY PLAYING PLAYERS -->
+      <div class="live-online-card" id="liveOnlineCard">
+        <div class="live-online-header">
+          <div class="live-online-stats">
+            <span class="live-dot-pulse"></span>
+            <span><strong id="onlineTotalCount">1</strong> ኦንላይን</span>
+            <span class="live-sep">•</span>
+            <span>🎮 <strong id="playingTotalCount">0</strong> እየተጫወቱ ነው</span>
+          </div>
+          <span class="live-tag">LIVE</span>
+        </div>
+        <div id="livePlayingList" class="live-playing-list">
+          <div class="live-empty-msg">አሁን እየተጫወተ ያለ የለም — ጨዋታ ይፍጠሩ!</div>
         </div>
       </div>
     </div>
@@ -923,7 +939,7 @@
 
   <!-- Socket.io & App Script -->
   <script src="/socket.io/socket.io.js"></script>
-  <script src="app.js?v=111"></script>
+  <script src="app.js?v=113"></script>
 </body>
 
 </html>

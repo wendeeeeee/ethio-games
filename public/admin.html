@@ -912,6 +912,8 @@
 
     refreshBtn.addEventListener('click', () => {
       loadDeposits();
+      loadWithdrawals();
+      loadUsers();
     });
 
     // Fix All Approved: marks all PENDING deposits AND withdrawals as APPROVED without crediting/double-processing
@@ -974,16 +976,18 @@
     }
 
     function updateStats() {
-      const pending = depositsData.filter(d => d.status === 'PENDING');
+      const pendingDeps = depositsData.filter(d => d.status === 'PENDING');
+      const pendingWds = withdrawalsData.filter(w => w.status === 'PENDING');
+      const totalPending = pendingDeps.length + pendingWds.length;
       const approved = depositsData.filter(d => d.status === 'APPROVED');
       const approvedSum = approved.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
 
-      statPendingCount.textContent = pending.length;
+      statPendingCount.textContent = totalPending;
       statApprovedSum.textContent = `${approvedSum.toLocaleString()} ETB`;
-      statTotalCount.textContent = depositsData.length;
+      statTotalCount.textContent = depositsData.length + withdrawalsData.length;
 
-      if (pending.length > 0) {
-        pendingBadge.textContent = pending.length;
+      if (totalPending > 0) {
+        pendingBadge.textContent = totalPending;
         pendingBadge.style.display = 'inline-block';
       } else {
         pendingBadge.style.display = 'none';
@@ -991,17 +995,23 @@
     }
 
     function renderDeposits() {
-      if (currentTab === 'all') {
+      if (currentTab === 'all' || currentTab === 'pending') {
+        const deps = currentTab === 'pending'
+          ? depositsData.filter(d => d.status === 'PENDING')
+          : depositsData;
+        const wds = currentTab === 'pending'
+          ? withdrawalsData.filter(w => w.status === 'PENDING')
+          : withdrawalsData;
         const combined = [
-          ...depositsData.map(d => ({ ...d, _kind: 'DEPOSIT' })),
-          ...withdrawalsData.map(w => ({ ...w, _kind: 'WITHDRAW' }))
+          ...deps.map(d => ({ ...d, _kind: 'DEPOSIT' })),
+          ...wds.map(w => ({ ...w, _kind: 'WITHDRAW' }))
         ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
         if (combined.length === 0) {
           depositList.innerHTML = `
             <div class="empty-state">
-              <div class="empty-icon">📂</div>
-              <div class="empty-text">ምንም የDeposit እና Withdraw ታሪክ የለም</div>
+              <div class="empty-icon">${currentTab === 'pending' ? '🎉' : '📂'}</div>
+              <div class="empty-text">${currentTab === 'pending' ? 'ምንም ያልተረጋገጠ Deposit ወይም Withdraw ጥያቄ የለም!' : 'ምንም የDeposit እና Withdraw ታሪክ የለም'}</div>
             </div>
           `;
           return;
@@ -1255,7 +1265,8 @@
             withdrawBadge.style.display = pendingCnt > 0 ? 'inline-block' : 'none';
           }
           renderWithdrawals();
-          if (currentTab === 'all') {
+          updateStats();
+          if (currentTab === 'all' || currentTab === 'pending') {
             renderDeposits();
           }
         }

@@ -4,8 +4,8 @@
     "name": "jah",
     "phone": "0960995213",
     "passwordHash": "984d9b65bfd38f40fdf7ac521c065d373102507bd1e38ef1fa59d7c4b1612f1e",
-    "balance": 63,
-    "locked": 110,
+    "balance": 673,
+    "locked": 0,
     "createdAt": "2026-11-26T06:02:40.027021+00:00"
   }
 ]

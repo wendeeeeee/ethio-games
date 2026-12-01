@@ -680,8 +680,8 @@ async function openTransactionHistoryModal() {
       amount: w.amount,
       status: w.status,
       method: w.method,
-      accountNumber: w.accountNumber,
-      createdAt: w.createdAt || w.updatedAt
+      accountNumber: w.accountNumber || w.account_number,
+      createdAt: w.createdAt || w.created_at || w.updatedAt
     }));
     txHistoryItems = [...deps, ...wds].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
     renderTransactionHistory();
@@ -1287,6 +1287,55 @@ loadRecentWinners();
 
 socket.on('recent_winners_updated', (list) => {
   renderRecentWinners(list);
+});
+
+function escapeHtmlSafe(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderOnlinePlayers(data) {
+  if (!data) return;
+  const onlineEl = document.getElementById('onlineTotalCount');
+  const playingEl = document.getElementById('playingTotalCount');
+  const listEl = document.getElementById('livePlayingList');
+  if (onlineEl) onlineEl.textContent = Number(data.onlineCount || 0).toLocaleString();
+  if (playingEl) playingEl.textContent = Number(data.playingCount || 0).toLocaleString();
+
+  if (!listEl) return;
+  const rooms = Array.isArray(data.playingRooms) ? data.playingRooms : [];
+  if (rooms.length === 0) {
+    listEl.innerHTML = '<div class="live-empty-msg">አሁን እየተጫወተ ያለ የለም — ጨዋታ ይፍጠሩ!</div>';
+    return;
+  }
+
+  listEl.innerHTML = rooms.map(r => {
+    const icon = r.gameType === 'SEKA' ? '🃏 ሴካ' : '👑 ኮንከር';
+    const names = (r.players || []).map(p => escapeHtmlSafe(p.name)).join(' vs ');
+    const stakeText = (r.isBot || !r.stakeAmount) ? '🤖 ነጻ ልምምድ' : `${Number(r.stakeAmount).toLocaleString()} ETB`;
+    return `<div class="live-playing-row">
+      <span class="live-playing-names">${icon} • ${names}</span>
+      <span class="live-playing-stake">${stakeText}</span>
+    </div>`;
+  }).join('');
+}
+
+async function loadOnlinePlayers() {
+  try {
+    const res = await fetch('/api/online-players');
+    if (res.ok) {
+      const data = await res.json();
+      renderOnlinePlayers(data);
+    }
+  } catch (e) { }
+}
+loadOnlinePlayers();
+
+socket.on('online_players_updated', (data) => {
+  renderOnlinePlayers(data);
 });
 
 socket.on('player_timed_out', ({ winnerName, loserName, message }) => {
@@ -2640,11 +2689,7 @@ function handleDrawAction(source) {
   }
 
   if (source === 'ground') {
-    console.log('[GroundDraw] topGroundCard:', !!currentGameState.topGroundCard, 'isFirstDiscard:', currentGameState.isFirstDiscard, 'turnState:', currentGameState.turnState, 'isMyTurn:', isMyTurn, 'gameType:', currentGameState.gameType);
-    if (!currentGameState.topGroundCard) {
-      console.log('[GroundDraw] BLOCKED: no topGroundCard');
-      return;
-    }
+    if (!currentGameState.topGroundCard) return;
     if (currentGameState.isFirstDiscard) {
       showSortToast('⚠️ የመጀመሪያው ካርታ ከመሬት አይነሳም!');
       return;
@@ -3225,15 +3270,9 @@ drawDeckBtn.addEventListener('click', () => handleDrawAction('deck'));
 
 // Draw Card (Ground / Meret) - Both Slot & Button
 groundDiscardSlot.addEventListener('click', (e) => {
-  if (e.target !== takeGroundBtn) {
-    console.log('[GroundClick] clicked groundDiscardSlot, calling handleDrawAction ground');
-    handleDrawAction('ground');
-  }
+  if (e.target !== takeGroundBtn) handleDrawAction('ground');
 });
-takeGroundBtn.addEventListener('click', () => {
-  console.log('[GroundClick] clicked takeGroundBtn, calling handleDrawAction ground');
-  handleDrawAction('ground');
-});
+takeGroundBtn.addEventListener('click', () => handleDrawAction('ground'));
 
 // Discard Selected Card to Ground (መሬት ጣል)
 discardBtn.addEventListener('click', () => {
@@ -5150,9 +5189,8 @@ function renderGame(state) {
   const hasGroundCard = !!topGroundCard;
   const canDrawNow = isMyTurn && state.turnState === 'AWAITING_DRAW';
   if (takeGroundBtn) {
-    takeGroundBtn.style.display = isSeka ? 'none' : 'inline-block';
+    takeGroundBtn.style.display = 'none';
     takeGroundBtn.disabled = !canDrawNow || !hasGroundCard;
-    takeGroundBtn.textContent = '📥 ከመሬት አንሳ';
   }
   if (canDrawNow && hasGroundCard) {
     groundCardContainer.querySelector('.card')?.classList.add('ground-unlocked-glow');

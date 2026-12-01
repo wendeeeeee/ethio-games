@@ -20,8 +20,15 @@ class WalletManager {
     // Escrow pots by roomId: { roomId: { amount, players: [] } }
     this.escrows = new Map();
     this.usersList = [];
+    this._supabaseLoadedSuccess = false;
     this._loadUsersFromFile();
-    this._loadAllFromSupabase();
+    this.readyPromise = this._loadAllFromSupabase();
+  }
+
+  async ensureLoaded() {
+    try {
+      await this.readyPromise;
+    } catch (e) { }
   }
 
   async _loadAllFromSupabase() {
@@ -31,6 +38,7 @@ class WalletManager {
         .select('id, name, phone, balance, locked')
         .limit(1000);
       if (error || !Array.isArray(rows)) return;
+      this._supabaseLoadedSuccess = true;
       for (const r of rows) {
         if (!r || !r.id || this._isBot(r.id)) continue;
         const existing = this.wallets.get(r.id);
@@ -882,6 +890,44 @@ class WalletManager {
 
     this.escrows.delete(roomId);
     return { feePerPlayer, refundPerPlayer, stakeAmount: escrow.stakeAmount };
+  }
+
+  // On server boot (when no games are active in RAM), refund any orphaned game escrow still stuck in `locked`
+  async recoverOrphanedGameEscrows(pendingWithdrawals = []) {
+    await this.ensureLoaded();
+    if (!this._supabaseLoadedSuccess) return 0;
+
+    const pendingWdByUser = new Map();
+    for (const w of (pendingWithdrawals || [])) {
+      if (w && w.status === 'PENDING' && w.userId) {
+        pendingWdByUser.set(w.userId, (pendingWdByUser.get(w.userId) || 0) + (Number(w.amount) || 0));
+      }
+    }
+
+    let recoveredUsers = 0;
+    for (const [userId, wallet] of this.wallets.entries()) {
+      if (this._isBot(userId)) continue;
+      const locked = Number(wallet.locked) || 0;
+      if (locked <= 0) continue;
+      const expectedWdLock = pendingWdByUser.get(userId) || 0;
+      const orphan = locked - expectedWdLock;
+      if (orphan > 0) {
+        wallet.locked = expectedWdLock;
+        wallet.balance = (Number(wallet.balance) || 0) + orphan;
+        recoveredUsers++;
+        console.log(`[WalletManager] Recovered ${orphan} ETB orphaned locked balance for ${userId} (${wallet.name || 'Player'})`);
+        await this._saveBalanceToDb(userId);
+        try {
+          await supabase.from('transactions').insert({
+            user_id: userId,
+            type: 'ESCROW_RECOVER',
+            amount: orphan,
+            description: `Recovered ${orphan} ETB orphaned locked balance on server start`
+          });
+        } catch (e) { }
+      }
+    }
+    return recoveredUsers;
   }
 
   async getAllUsersForAdmin() {
