@@ -1,5 +1,31 @@
 [
   {
+    "id": "dep_1796119122016_286",
+    "userId": "user_7456",
+    "userName": "Ephrem",
+    "userPhone": "0933049312",
+    "amount": 35,
+    "method": "telebirr",
+    "transactionId": "DL12W9GWJE",
+    "status": "APPROVED",
+    "adminNote": "Approved by Admin",
+    "createdAt": "2026-12-01T09:58:42.016+00:00",
+    "reviewedAt": "2026-12-01T09:58:46.831+00:00"
+  },
+  {
+    "id": "dep_1796117873852_908",
+    "userId": "user_3114",
+    "userName": "ተሼ",
+    "userPhone": "0913881049",
+    "amount": 100,
+    "method": "admin",
+    "transactionId": "ADMIN_873435",
+    "status": "APPROVED",
+    "adminNote": "Direct credit by Admin",
+    "createdAt": "2026-12-01T09:37:53.852+00:00",
+    "reviewedAt": "2026-12-01T09:37:54.21+00:00"
+  },
+  {
     "id": "dep_1796113314915_717",
     "userId": "user_9110",
     "userName": "jah",

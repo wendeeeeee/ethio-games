@@ -101,9 +101,14 @@ class GameRoom {
   }
 
   playerLeaveTemp(userId, onTimeout) {
-    if (this.status !== 'PLAYING') return;
+    if (this.status !== 'PLAYING' || this.isFreeBot) return;
     const leftPlayer = this.players.find(p => p.id === userId);
     if (!leftPlayer) return;
+
+    // Never reset/shorten an already active leave timer
+    if (this.temporarilyLeft[userId] && this.leaveTimeouts[userId]) {
+      return;
+    }
 
     const deadline = Date.now() + 60 * 1000;
     this.temporarilyLeft[userId] = {
@@ -123,8 +128,15 @@ class GameRoom {
     }
 
     const cb = onTimeout || this.onLeaveTimeoutCallback;
-    this.leaveTimeouts[userId] = setTimeout(() => {
-      if (this.status === 'PLAYING' && this.temporarilyLeft[userId]) {
+    const scheduleAbandonCheck = (delayMs) => {
+      this.leaveTimeouts[userId] = setTimeout(() => {
+        const entry = this.temporarilyLeft && this.temporarilyLeft[userId];
+        if (this.status !== 'PLAYING' || !entry) return;
+        const remaining = entry.deadline - Date.now();
+        if (remaining > 500) {
+          scheduleAbandonCheck(remaining);
+          return;
+        }
         delete this.temporarilyLeft[userId];
         delete this.leaveTimeouts[userId];
 
@@ -134,8 +146,9 @@ class GameRoom {
           `❌ ${leftPlayer.name} በ1 ደቂቃ ውስጥ ስላልተመለሰ ተሸንፏል!`
         );
         if (cb) cb(this, elimRes.winner || null, leftPlayer, elimRes.gameFinished);
-      }
-    }, 60 * 1000);
+      }, Math.max(50, delayMs));
+    };
+    scheduleAbandonCheck(60 * 1000);
   }
 
   playerReturn(userId) {
@@ -228,7 +241,9 @@ class GameRoom {
       this.winReason = winReasonCode;
       this.forfeitedPlayer = { id: playerId, name: this.getPlayerName(playerId) };
 
-      const payout = walletManager.payoutWinner(this.roomId, winner.id);
+      const payout = (!this.isFreeBot && this.stakeAmount > 0)
+        ? walletManager.payoutWinner(this.roomId, winner.id)
+        : null;
       this.log(`🏆 ${logMsg} ${winner.name} አሸናፊ ሆኗል!`);
       this.resetPoke();
       this.clearAllTimers();
@@ -461,6 +476,9 @@ class GameRoom {
 
   // Draw card: source = 'deck' | 'ground'
   drawCard(playerId, source) {
+    if (this.temporarilyLeft && this.temporarilyLeft[playerId]) {
+      this.playerReturn(playerId);
+    }
     if (this.status !== 'PLAYING') return { success: false, message: 'Game not in progress' };
     if (this.currentTurnPlayerId !== playerId) return { success: false, message: 'Not your turn' };
     if (this.turnState !== 'AWAITING_DRAW') return { success: false, message: 'Already drew a card' };
@@ -541,6 +559,9 @@ class GameRoom {
 
   // Discard card: toGebi = boolean
   discardCard(playerId, cardId, toGebi = false, melds = null) {
+    if (this.temporarilyLeft && this.temporarilyLeft[playerId]) {
+      this.playerReturn(playerId);
+    }
     if (this.status !== 'PLAYING') return { success: false, message: 'Game not in progress' };
     if (this.currentTurnPlayerId !== playerId) return { success: false, message: 'Not your turn' };
     if (this.turnState !== 'AWAITING_DISCARD') return { success: false, message: 'You must draw first' };

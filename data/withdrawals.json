@@ -1,0 +1,17 @@
+[
+  {
+    "id": "wd_1796115018546_968",
+    "userId": "user_9110",
+    "userName": "jah",
+    "userPhone": "0960995213",
+    "amount": 100,
+    "method": "telebirr",
+    "accountNumber": "123545454",
+    "accountName": "gfgv",
+    "status": "APPROVED",
+    "payoutTxnId": "",
+    "adminNote": "Paid & Approved by Admin",
+    "createdAt": "2026-12-01T08:50:18.546+00:00",
+    "reviewedAt": "2026-12-01T08:50:50.876+00:00"
+  }
+]
