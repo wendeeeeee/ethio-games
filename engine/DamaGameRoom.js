@@ -418,6 +418,7 @@ class DamaBotPlayer {
     if (!this.room || this.room.status !== 'PLAYING') return;
     if (this.room.currentTurnPlayerId !== this.botId) return;
 
+    const delayMs = this.room.mustContinueFrom ? 1250 : 1050;
     setTimeout(() => {
       if (!this.room || this.room.status !== 'PLAYING') return;
       if (this.room.currentTurnPlayerId !== this.botId) return;
@@ -465,7 +466,7 @@ class DamaBotPlayer {
       if (this.room.status === 'PLAYING' && this.room.currentTurnPlayerId === this.botId) {
         this.takeTurn(onUpdate);
       }
-    }, 700);
+    }, delayMs);
   }
 }
 

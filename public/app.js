@@ -1612,6 +1612,7 @@ let isDamaEfetaMode = false;
 let isDamaMovePending = false;
 let damaDragStartSq = null;
 let damaSuppressNextClick = false;
+let pendingDamaAnimMove = null;
 
 const damaEfetaBtn = document.getElementById('damaEfetaBtn');
 if (damaEfetaBtn) {
@@ -1709,6 +1710,9 @@ socket.on('dama_game_state', (state) => {
   if (!state.isMyTurn || moveChanged) {
     selectedDamaSquare = null;
     isDamaEfetaMode = false;
+  }
+  if (moveChanged) {
+    pendingDamaAnimMove = nextLast;
   }
 
   currentGameState = state;
@@ -5404,6 +5408,11 @@ function renderDamaBoard(state) {
     }
   };
 
+  const animMove = pendingDamaAnimMove;
+  pendingDamaAnimMove = null;
+  const visRow = (r) => (mySide === 'B' ? 7 - r : r);
+  const visCol = (c) => (mySide === 'B' ? 7 - c : c);
+
   grid.innerHTML = '';
   for (const r of rowOrder) {
     for (const c of colOrder) {
@@ -5434,7 +5443,41 @@ function renderDamaBoard(state) {
         if (isMine && selectedDamaSquare && selectedDamaSquare.r === r && selectedDamaSquare.c === c) {
           pEl.classList.add('selected');
         }
+        if (animMove && animMove.from && animMove.to && animMove.to.r === r && animMove.to.c === c) {
+          const dxPct = ((visCol(animMove.from.c) - visCol(r === animMove.to.r ? animMove.to.c : c)) * 116.28).toFixed(1);
+          const dyPct = ((visRow(animMove.from.r) - visRow(animMove.to.r)) * 116.28).toFixed(1);
+          const scaleStart = animMove.isCapture ? 1.15 : 1.05;
+          const durMs = animMove.isCapture ? 460 : 300;
+          pEl.classList.add('dama-moving');
+          pEl.style.transition = 'none';
+          pEl.style.transform = `translate(${dxPct}%, ${dyPct}%) scale(${scaleStart})`;
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              pEl.style.transition = `transform ${durMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+              pEl.style.transform = '';
+              setTimeout(() => pEl.classList.remove('dama-moving'), durMs + 30);
+            });
+          });
+        }
         sq.appendChild(pEl);
+      } else if (
+        animMove &&
+        animMove.isCapture &&
+        animMove.capturedPiece &&
+        animMove.capturedPiece.r === r &&
+        animMove.capturedPiece.c === c
+      ) {
+        const cp = animMove.capturedPiece;
+        const ghostEl = document.createElement('div');
+        ghostEl.className = `dama-piece dama-captured-ghost ${cp.side === 'W' ? 'side-w' : 'side-b'}${cp.isKing ? ' is-king' : ''}`;
+        ghostEl.innerHTML = getDamaKorkiSVG(cp.side, cp.isKing);
+        sq.appendChild(ghostEl);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            ghostEl.classList.add('fading');
+            setTimeout(() => ghostEl.remove(), 440);
+          });
+        });
       }
 
       if (isDark && canAct) {
