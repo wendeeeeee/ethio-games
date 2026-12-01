@@ -2834,7 +2834,10 @@ function switchToLobbyView() {
   document.documentElement.classList.remove('in-game');
   document.body.classList.remove('in-game');
   const gameTableEl = document.querySelector('.game-table');
-  if (gameTableEl) gameTableEl.classList.remove('dama-active');
+  if (gameTableEl) {
+    gameTableEl.classList.remove('dama-active');
+    gameTableEl.classList.remove('conquer-has-melds');
+  }
   hasPlayedDealingAnim = false;
   isDealingInProgress = false;
   previousHandLength = 0;
@@ -3320,6 +3323,7 @@ function handleGebiAction() {
     meldIndex: foundTarget.meldIndex,
     cardId: card.id
   });
+  lastGebiFlashTarget = { ownerId: foundTarget.ownerId, meldIndex: foundTarget.meldIndex, at: Date.now() };
   showSortToast(`📥 [ ${card.rank}${card.suit} ] ገቢ ተደረገ!`);
 }
 
@@ -3393,6 +3397,7 @@ if (jokerTekaBtn) {
 
 // Live update points and hint in Ground Meld Bar as cards are selected
 function updateGroundMeldBar() {
+  refreshGebiEligibleHighlights();
   if (!groundMeldBar || groundMeldBar.style.display === 'none') return;
   if (!currentGameState || !currentGameState.myHand) return;
 
@@ -5729,6 +5734,7 @@ function renderGame(state) {
   if (tableMeldsArea) {
     if (isSeka || isDama) {
       tableMeldsArea.style.display = 'none';
+      if (gameTableEl) gameTableEl.classList.remove('conquer-has-melds');
     } else {
       renderTableMelds(state);
     }
@@ -6608,9 +6614,35 @@ function autoGroupHandIntoMelds(cards) {
 
 
 
+let lastGebiFlashTarget = null;
+
+function refreshGebiEligibleHighlights() {
+  if (!tableMeldsArea || !currentGameState || currentGameState.gameType === 'SEKA' || currentGameState.gameType === 'DAMA') return;
+  const allMeldEls = tableMeldsArea.querySelectorAll('.table-meld-group');
+  const selectedId = selectedCardId || (selectedCardsSet.size === 1 ? Array.from(selectedCardsSet)[0] : null);
+  const canTryGebi = selectedId &&
+    currentGameState.status === 'PLAYING' &&
+    currentGameState.currentTurnPlayerId === userId &&
+    currentGameState.turnState === 'AWAITING_DISCARD' &&
+    !currentGameState.drewFromBase;
+  const card = canTryGebi ? currentGameState.myHand?.find(c => String(c.id) === String(selectedId)) : null;
+
+  allMeldEls.forEach(el => {
+    el.classList.remove('gebi-target-glow');
+    if (!card) return;
+    const ownerId = el.getAttribute('data-owner');
+    const meldIdx = parseInt(el.getAttribute('data-meld-idx'), 10);
+    const targetMeld = currentGameState.tableMelds?.[ownerId]?.[meldIdx];
+    if (targetMeld && isCardGebiToMeld(card, targetMeld, currentGameState.jokerRank, currentGameState.jokerSuits)) {
+      el.classList.add('gebi-target-glow');
+    }
+  });
+}
+
 // Render Table Melds — cards players have laid face-up on the table (for 41 ground draw)
 function renderTableMelds(state) {
   if (!state.tableMelds || !tableMeldsArea) return;
+  const gameTableEl = document.querySelector('.game-table');
 
   const myId = userId;
   const oppId = state.opponent ? state.opponent.id : null;
@@ -6631,10 +6663,12 @@ function renderTableMelds(state) {
 
   if (myMelds.length === 0 && oppEntries.length === 0) {
     tableMeldsArea.style.display = 'none';
+    if (gameTableEl) gameTableEl.classList.remove('conquer-has-melds');
     return;
   }
 
   tableMeldsArea.style.display = 'block';
+  if (gameTableEl) gameTableEl.classList.add('conquer-has-melds');
   const isMultiPlayer = (state.maxPlayers >= 3) || (state.opponents && state.opponents.length >= 2);
   tableMeldsArea.classList.toggle('multi-player-melds', !!isMultiPlayer);
 
@@ -6676,6 +6710,16 @@ function renderTableMelds(state) {
   }
 
   bindTableMeldClicks();
+  refreshGebiEligibleHighlights();
+  if (lastGebiFlashTarget && Date.now() - lastGebiFlashTarget.at < 3500) {
+    const flashEl = tableMeldsArea.querySelector(`.table-meld-group[data-owner="${lastGebiFlashTarget.ownerId}"][data-meld-idx="${lastGebiFlashTarget.meldIndex}"]`);
+    if (flashEl) {
+      flashEl.classList.add('gebi-flash');
+      try { flashEl.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+      setTimeout(() => flashEl.classList.remove('gebi-flash'), 1600);
+    }
+    lastGebiFlashTarget = null;
+  }
 }
 
 function bindTableMeldClicks() {
@@ -6716,6 +6760,7 @@ function bindTableMeldClicks() {
         });
         selectedCardsSet.clear();
         selectedCardId = null;
+        lastGebiFlashTarget = { ownerId: targetOwnerId, meldIndex, at: Date.now() };
         showSortToast(`📥 [ ${card.rank}${card.suit} ] ገቢ ተደረገ!`);
         return;
       }

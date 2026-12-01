@@ -801,6 +801,19 @@ body.in-game .game-table {
   font-size: 46px;
   margin: 6px 0 10px 0;
   filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.08));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.home-card-img {
+  width: 86px;
+  height: 86px;
+  border-radius: 16px;
+  object-fit: cover;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+  border: 2px solid rgba(5, 150, 105, 0.25);
+  display: block;
 }
 
 .home-card-title {
@@ -918,9 +931,14 @@ body.in-game .game-table {
   }
 
   .home-game-card .home-card-icon {
-    font-size: 38px;
     margin: 2px 0;
-    line-height: 1.05;
+    line-height: 1;
+  }
+
+  .home-game-card .home-card-img {
+    width: clamp(54px, 14vw, 68px);
+    height: clamp(54px, 14vw, 68px);
+    border-radius: 13px;
   }
 
   .home-game-card .home-card-title {
@@ -2337,10 +2355,24 @@ select:focus {
 .table-meld-group {
   display: flex;
   gap: 4px;
-  padding: 0;
+  padding: 2px;
   background: transparent;
-  border: none;
-  border-radius: 0;
+  border: 1.5px solid transparent;
+  border-radius: 8px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.table-meld-group.gebi-target-glow {
+  border-color: rgba(52, 211, 153, 0.85);
+  background: rgba(16, 185, 129, 0.16);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.45);
+  cursor: pointer;
+}
+
+.table-meld-group.gebi-flash {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.22);
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.75);
 }
 
 /* Mini Card for table melds */
@@ -4824,5 +4856,74 @@ body.in-game #gameView {
 
   .game-table.dama-active .dama-board-grid {
     --dama-board-size: clamp(130px, min(90vw, calc(100dvh - 210px), 400px), 400px);
+  }
+}
+
+/* ============================================================
+   CONQUER MOBILE TABLE MELDS & GEBI VISIBILITY FIX
+   ============================================================ */
+@media (max-width: 768px) {
+  .game-table.conquer-has-melds {
+    overflow: hidden;
+  }
+
+  .game-table.conquer-has-melds .center-field {
+    flex: 0 0 auto !important;
+    min-height: 0 !important;
+    padding: 2px 0;
+    gap: 14px;
+  }
+
+  .game-table.conquer-has-melds .deck-stack-wrapper {
+    width: 56px;
+    height: 66px;
+  }
+
+  .game-table.conquer-has-melds .stock-deck-top,
+  .game-table.conquer-has-melds .base-joker-underneath .card,
+  .game-table.conquer-has-melds #groundCardContainer .card {
+    width: 44px !important;
+    height: 64px !important;
+  }
+
+  .game-table.conquer-has-melds .table-melds-area {
+    flex: 1 1 auto !important;
+    min-height: 92px;
+    max-height: none !important;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    background: rgba(0, 0, 0, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    padding: 5px 6px;
+    margin: 2px 4px;
+    position: relative;
+    z-index: 4;
+  }
+
+  .game-table.conquer-has-melds .table-melds-row {
+    gap: 6px;
+  }
+
+  .game-table.conquer-has-melds .table-melds-player {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .game-table.conquer-has-melds .fan-container {
+    height: 112px;
+    margin-top: 2px;
+  }
+
+  .game-table.conquer-has-melds .fan {
+    bottom: 16px;
+  }
+
+  .game-table.conquer-has-melds .fan .card {
+    width: 50px !important;
+    height: 74px !important;
+    left: -25px !important;
+    transform-origin: center 115px !important;
   }
 }
