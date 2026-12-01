@@ -383,6 +383,18 @@ if (leaveGameBtn) {
       return;
     }
 
+    const isFreeBotRoom = !!currentGameState.isFreeBot || String(currentRoomId || '').includes('bot');
+    if (isFreeBotRoom) {
+      socket.emit('end_free_bot_game', { roomId: currentRoomId, userId });
+      hideActiveGameReturnBanner();
+      localStorage.removeItem('conquer_active_room_id');
+      currentRoomId = null;
+      currentGameState = null;
+      switchToLobbyView();
+      playCardSound();
+      return;
+    }
+
     isTemporarilyOut = true;
     activeGameReturnRoomId = currentRoomId;
     socket.emit('leave_seka_table_temp', { roomId: currentRoomId, userId });
@@ -1237,6 +1249,7 @@ socket.on(`withdraw_rejected_${userId}`, (data) => {
 });
 
 socket.on('error_msg', (msg) => {
+  isDamaMovePending = false;
   showSortToast(`⚠️ ${msg}`);
 });
 
@@ -1333,7 +1346,8 @@ socket.on('online_players_updated', (data) => {
   renderOnlinePlayers(data);
 });
 
-socket.on('player_timed_out', ({ winnerName, loserName, message }) => {
+socket.on('player_timed_out', ({ roomId, winnerName, loserName, message }) => {
+  if (roomId && currentRoomId && roomId !== currentRoomId) return;
   hideActiveGameReturnBanner();
   const isDamaGame = (currentGameState && currentGameState.gameType === 'DAMA') || (message && message.includes('ጠጠር'));
   if (isDamaGame) {
@@ -1355,7 +1369,8 @@ socket.on('player_timed_out', ({ winnerName, loserName, message }) => {
   }
 });
 
-socket.on('player_abandoned', ({ winnerName, loserName, message }) => {
+socket.on('player_abandoned', ({ roomId, winnerName, loserName, message }) => {
+  if (roomId && currentRoomId && roomId !== currentRoomId) return;
   hideActiveGameReturnBanner();
   if (loserName && playerName && loserName === playerName) {
     showSortToast(`❌ በ 60 ሰከንድ ውስጥ ስላልተመለስክ ተሸንፈሃል! (${winnerName || 'ተጋጣሚ'} አሸነፈ)`);
@@ -1378,7 +1393,8 @@ socket.on('deck_reshuffled', ({ message }) => {
   }
 });
 
-socket.on('player_eliminated', ({ loserName, message }) => {
+socket.on('player_eliminated', ({ roomId, loserName, message }) => {
+  if (roomId && currentRoomId && roomId !== currentRoomId) return;
   if (loserName && playerName && loserName === playerName) {
     hideActiveGameReturnBanner();
     showSortToast('❌ ከጨዋታው ተሸንፈህ ወጥተሃል! ቀሪዎቹ ተጫዋቾች ይቀጥላሉ!');
@@ -1388,6 +1404,7 @@ socket.on('player_eliminated', ({ loserName, message }) => {
 });
 
 socket.on('room_created', ({ roomId }) => {
+  hideActiveGameReturnBanner();
   currentRoomId = roomId;
   currentWaitingRoomId = roomId;
   localStorage.setItem('conquer_active_room_id', roomId);
@@ -1398,6 +1415,8 @@ socket.on('room_created', ({ roomId }) => {
 
 // Real-Time Game State Sync (Conquer)
 socket.on('game_state', (state) => {
+  if (!state || state.status === 'EXPIRED') return;
+  if (String(state.roomId || '').includes('bot') && currentRoomId && state.roomId !== currentRoomId && !String(currentRoomId).includes('bot')) return;
   if (state.roomId !== currentRoomId) {
     playerOrderedCardIds = [];
     currentRoomId = state.roomId;
@@ -1522,6 +1541,7 @@ if (cancelWaitingRoomBtn) {
 
 // Real-Time Game State Sync (Seka)
 socket.on('seka_room_created', ({ roomId, expiresAt, isBot, stakeAmount }) => {
+  hideActiveGameReturnBanner();
   currentRoomId = roomId;
   localStorage.setItem('conquer_active_room_id', roomId);
   if (isBot) {
@@ -1535,6 +1555,8 @@ socket.on('seka_room_created', ({ roomId, expiresAt, isBot, stakeAmount }) => {
 });
 
 socket.on('seka_game_state', (state) => {
+  if (!state || state.status === 'EXPIRED') return;
+  if (String(state.roomId || '').includes('bot') && currentRoomId && state.roomId !== currentRoomId && !String(currentRoomId).includes('bot')) return;
   if (state.roomId !== currentRoomId) {
     playerOrderedCardIds = [];
     currentRoomId = state.roomId;
@@ -1587,6 +1609,9 @@ socket.on('seka_game_state', (state) => {
 // Real-Time Game State Sync (Dama)
 let selectedDamaSquare = null;
 let isDamaEfetaMode = false;
+let isDamaMovePending = false;
+let damaDragStartSq = null;
+let damaSuppressNextClick = false;
 
 const damaEfetaBtn = document.getElementById('damaEfetaBtn');
 if (damaEfetaBtn) {
@@ -1600,6 +1625,7 @@ if (damaEfetaBtn) {
 }
 
 socket.on('dama_room_created', ({ roomId, isBot }) => {
+  hideActiveGameReturnBanner();
   currentRoomId = roomId;
   selectedDamaSquare = null;
   isDamaEfetaMode = false;
@@ -1624,6 +1650,8 @@ socket.on('dama_reconnect_success', ({ roomId }) => {
 });
 
 socket.on('dama_game_state', (state) => {
+  if (!state || state.status === 'EXPIRED') return;
+  if (String(state.roomId || '').includes('bot') && currentRoomId && state.roomId !== currentRoomId && !String(currentRoomId).includes('bot')) return;
   if (state.roomId !== currentRoomId) {
     selectedDamaSquare = null;
     isDamaEfetaMode = false;
@@ -1661,6 +1689,7 @@ socket.on('dama_game_state', (state) => {
     }
   }
 
+  isDamaMovePending = false;
   if (state.status === 'FINISHED') {
     isTemporarilyOut = false;
     selectedDamaSquare = null;
@@ -1668,7 +1697,16 @@ socket.on('dama_game_state', (state) => {
     hideActiveGameReturnBanner();
   }
 
-  if (!state.isMyTurn) {
+  const prevLast = currentGameState && currentGameState.lastMove;
+  const nextLast = state.lastMove;
+  const moveChanged = nextLast && (!prevLast ||
+    prevLast.from?.r !== nextLast.from?.r ||
+    prevLast.from?.c !== nextLast.from?.c ||
+    prevLast.to?.r !== nextLast.to?.r ||
+    prevLast.to?.c !== nextLast.to?.c ||
+    prevLast.by !== nextLast.by);
+
+  if (!state.isMyTurn || moveChanged) {
     selectedDamaSquare = null;
     isDamaEfetaMode = false;
   }
@@ -5319,6 +5357,48 @@ function renderDamaBoard(state) {
   const rowOrder = mySide === 'B' ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const colOrder = mySide === 'B' ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
 
+  function sendDamaMove(from, toR, toC) {
+    if (!from || isDamaMovePending) return;
+    if (!socket.connected) {
+      socket.connect();
+      showSortToast('🔄 ከሰርቨር ጋር በመገናኘት ላይ ነው... እንደገና ይንኩ');
+      return;
+    }
+    isDamaMovePending = true;
+    setTimeout(() => { isDamaMovePending = false; }, 600);
+    isDamaEfetaMode = false;
+    playCardSound();
+    socket.emit('dama_move', {
+      roomId: currentRoomId,
+      userId,
+      fromR: from.r,
+      fromC: from.c,
+      toR,
+      toC
+    });
+  }
+
+  damaDragStartSq = null;
+  grid.onpointerup = (e) => {
+    if (!damaDragStartSq) return;
+    const start = damaDragStartSq;
+    damaDragStartSq = null;
+    if (!state.isMyTurn || state.status !== 'PLAYING') return;
+    const targetEl = document.elementFromPoint(e.clientX, e.clientY);
+    const targetSq = targetEl ? targetEl.closest('.dama-square') : null;
+    if (!targetSq) return;
+    const tr = Number(targetSq.dataset.r);
+    const tc = Number(targetSq.dataset.c);
+    if (!Number.isFinite(tr) || !Number.isFinite(tc)) return;
+    if (tr === start.r && tc === start.c) return;
+    if ((tr + tc) % 2 === 1 && !(state.board[tr] && state.board[tr][tc])) {
+      damaSuppressNextClick = true;
+      setTimeout(() => { damaSuppressNextClick = false; }, 120);
+      selectedDamaSquare = { r: start.r, c: start.c };
+      sendDamaMove(start, tr, tc);
+    }
+  };
+
   grid.innerHTML = '';
   for (const r of rowOrder) {
     for (const c of colOrder) {
@@ -5326,55 +5406,55 @@ function renderDamaBoard(state) {
       const isDark = (r + c) % 2 === 1;
       const key = `${r},${c}`;
       sq.className = `dama-square ${isDark ? 'dark' : 'light'}`;
+      sq.dataset.r = String(r);
+      sq.dataset.c = String(c);
       if (key === lastFromKey || key === lastToKey) {
         sq.classList.add('last-move');
       }
 
       const piece = state.board[r] && state.board[r][c];
-      if (!piece && isDark) {
-        sq.addEventListener('click', () => {
-          if (!state.isMyTurn || state.status !== 'PLAYING' || !selectedDamaSquare) return;
-          isDamaEfetaMode = false;
-          playCardSound();
-          const from = selectedDamaSquare;
-          selectedDamaSquare = null;
-          renderDamaBoard(state);
-          socket.emit('dama_move', {
-            roomId: currentRoomId,
-            userId,
-            fromR: from.r,
-            fromC: from.c,
-            toR: r,
-            toC: c
-          });
-        });
+      const canAct = state.status === 'PLAYING' && !!state.isMyTurn;
+      const isMine = canAct && piece && piece.side === mySide;
+      const isOppClickableForEfeta = canAct && isDamaEfetaMode && piece && piece.side !== mySide;
+      const isEmptyDarkDest = canAct && !piece && isDark;
+
+      if (isMine || isOppClickableForEfeta || (isEmptyDarkDest && selectedDamaSquare)) {
+        sq.classList.add('clickable-sq');
       }
 
       if (piece) {
         const pEl = document.createElement('div');
         pEl.className = `dama-piece ${piece.side === 'W' ? 'side-w' : 'side-b'}${piece.isKing ? ' is-king' : ''}`;
         pEl.innerHTML = getDamaKorkiSVG(piece.side, piece.isKing);
+        if (isMine && selectedDamaSquare && selectedDamaSquare.r === r && selectedDamaSquare.c === c) {
+          pEl.classList.add('selected');
+        }
+        sq.appendChild(pEl);
+      }
 
-        const isMine = state.status === 'PLAYING' && state.isMyTurn && piece.side === mySide;
-        const isOppClickableForEfeta = state.status === 'PLAYING' && state.isMyTurn && isDamaEfetaMode && piece.side !== mySide;
+      if (isDark && canAct) {
         if (isMine) {
-          pEl.classList.add('clickable');
-          if (selectedDamaSquare && selectedDamaSquare.r === r && selectedDamaSquare.c === c) {
-            pEl.classList.add('selected');
+          sq.addEventListener('pointerdown', (e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            damaDragStartSq = { r, c };
+          });
+        }
+
+        sq.addEventListener('click', () => {
+          if (damaSuppressNextClick) {
+            damaSuppressNextClick = false;
+            return;
           }
-          pEl.addEventListener('click', (e) => {
-            e.stopPropagation();
+          if (!state.isMyTurn || state.status !== 'PLAYING') return;
+
+          if (piece && piece.side === mySide) {
             isDamaEfetaMode = false;
             selectedDamaSquare = (selectedDamaSquare && selectedDamaSquare.r === r && selectedDamaSquare.c === c)
               ? null
               : { r, c };
             playCardSound();
             renderDamaBoard(state);
-          });
-        } else if (isOppClickableForEfeta) {
-          pEl.classList.add('clickable');
-          pEl.addEventListener('click', (e) => {
-            e.stopPropagation();
+          } else if (piece && piece.side !== mySide && isDamaEfetaMode) {
             isDamaEfetaMode = false;
             playCardSound();
             renderDamaBoard(state);
@@ -5384,9 +5464,10 @@ function renderDamaBoard(state) {
               targetR: r,
               targetC: c
             });
-          });
-        }
-        sq.appendChild(pEl);
+          } else if (!piece && selectedDamaSquare) {
+            sendDamaMove(selectedDamaSquare, r, c);
+          }
+        });
       }
 
       grid.appendChild(sq);

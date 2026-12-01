@@ -867,19 +867,89 @@ body.in-game .game-table {
 
 @media (max-width: 600px) {
   .home-select-container {
-    min-height: 55vh;
-    padding: 16px 8px;
+    min-height: 0;
+    justify-content: flex-start;
+    padding: 10px 6px;
+  }
+
+  .home-select-header {
+    margin-bottom: 12px;
+  }
+
+  .home-title {
+    font-size: 20px;
+    margin-bottom: 2px;
+  }
+
+  .home-subtitle {
+    font-size: 12px;
   }
 
   .home-two-boxes {
     grid-template-columns: 1fr;
-    gap: 16px;
-    max-width: 380px;
+    gap: 10px;
+    max-width: 420px;
   }
 
   .home-game-card {
-    padding: 20px 16px;
-    min-height: auto;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-rows: auto auto auto;
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 4px;
+    padding: 11px 14px;
+    min-height: 0;
+    border-radius: 16px;
+    text-align: left;
+  }
+
+  .home-game-card .home-card-icon {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    font-size: 32px;
+    margin: 0;
+    line-height: 1;
+  }
+
+  .home-game-card .home-card-title {
+    grid-column: 2;
+    grid-row: 1;
+    font-size: 17px;
+    margin: 0;
+    align-self: end;
+  }
+
+  .home-game-card:not(:has(.home-card-desc)) .home-card-title {
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+
+  .home-game-card .home-card-desc {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 11.5px;
+    margin: 0;
+    align-self: start;
+  }
+
+  .home-game-card .active-live-badge,
+  .home-game-card .coming-soon-badge {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    font-size: 10px;
+    padding: 3px 8px;
+    margin: 0;
+    white-space: nowrap;
+  }
+
+  .home-game-card .home-card-btn {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    margin-top: 4px;
+    padding: 8px 12px;
+    font-size: 13px;
+    border-radius: 10px;
   }
 }
 
@@ -4375,6 +4445,7 @@ body.in-game .user-profile-badge {
   width: min(90vw, 58vh, 410px);
   height: min(90vw, 58vh, 410px);
   box-sizing: border-box;
+  touch-action: manipulation;
   /* Wooden tawela slab outer frame + black permanent marker border */
   padding: 12px;
   background:
@@ -4414,8 +4485,13 @@ body.in-game .user-profile-badge {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  touch-action: manipulation;
   /* Black marker grid line drawn between squares */
   box-shadow: inset 0 0 0 0.85px #18181b;
+}
+
+.dama-square.clickable-sq {
+  cursor: pointer;
 }
 
 .dama-square.light {
@@ -4453,6 +4529,7 @@ body.in-game .user-profile-badge {
   transition: transform 0.14s ease, filter 0.14s ease;
   position: relative;
   z-index: 2;
+  pointer-events: none;
   filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.6));
 }
 

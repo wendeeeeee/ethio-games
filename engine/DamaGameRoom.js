@@ -124,6 +124,10 @@ class DamaGameRoom {
     if (this.status !== 'PLAYING' || this.isFreeBot) return;
     if (!this.players.some(p => p.id === userId)) return;
 
+    if (this.temporarilyLeft[userId] && this.leaveTimeouts[userId]) {
+      return;
+    }
+
     const deadline = Date.now() + 60 * 1000;
     this.temporarilyLeft[userId] = { leftAt: Date.now(), deadline };
 
@@ -137,8 +141,15 @@ class DamaGameRoom {
       clearTimeout(this.leaveTimeouts[userId]);
     }
     const cb = onTimeout || this.onLeaveTimeoutCallback;
-    this.leaveTimeouts[userId] = setTimeout(() => {
-      if (this.status === 'PLAYING' && this.temporarilyLeft[userId]) {
+    const scheduleAbandonCheck = (delayMs) => {
+      this.leaveTimeouts[userId] = setTimeout(() => {
+        const entry = this.temporarilyLeft && this.temporarilyLeft[userId];
+        if (this.status !== 'PLAYING' || !entry) return;
+        const remaining = entry.deadline - Date.now();
+        if (remaining > 500) {
+          scheduleAbandonCheck(remaining);
+          return;
+        }
         delete this.leaveTimeouts[userId];
         delete this.temporarilyLeft[userId];
         const leaver = this.players.find(p => p.id === userId) || { id: userId, name: 'Player' };
@@ -153,8 +164,9 @@ class DamaGameRoom {
         }
         this.log(`❌ ${leaver.name} በ 1 ደቂቃ ውስጥ ስላልተመለሰ ተሸንፏል!`);
         if (cb) cb(this, winner, leaver, true);
-      }
-    }, 60 * 1000);
+      }, Math.max(50, delayMs));
+    };
+    scheduleAbandonCheck(60 * 1000);
   }
 
   playerReturn(userId) {
@@ -202,6 +214,9 @@ class DamaGameRoom {
   }
 
   makeMove(playerId, fromR, fromC, toR, toC) {
+    if (this.temporarilyLeft && this.temporarilyLeft[playerId]) {
+      this.playerReturn(playerId);
+    }
     if (this.status !== 'PLAYING') {
       return { success: false, message: 'ጨዋታው በሂደት ላይ አይደለም!' };
     }
@@ -300,6 +315,9 @@ class DamaGameRoom {
   }
 
   callEfeta(playerId, targetR, targetC) {
+    if (this.temporarilyLeft && this.temporarilyLeft[playerId]) {
+      this.playerReturn(playerId);
+    }
     if (this.status !== 'PLAYING') {
       return { success: false, message: 'ጨዋታው በሂደት ላይ አይደለም!' };
     }

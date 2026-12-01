@@ -242,7 +242,7 @@ function applyDamaMove(board, side, fromR, fromC, toR, toC, mode = 'egregna', mu
   }
 
   if (mustContinueFrom && (mustContinueFrom.r !== fromR || mustContinueFrom.c !== fromC)) {
-    return { valid: false, message: '⚠️ ይህ እንቅስቃሴ አይፈቀድም!' };
+    return { valid: false, message: '⚠️ በጀመርከው ጠጠር መብላቱን ቀጥል!' };
   }
 
   const captures = getCapturesForPiece(board, fromR, fromC, mode);
