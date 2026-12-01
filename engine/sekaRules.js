@@ -263,11 +263,11 @@ function getSekaRankDist(r1, r2) {
   return Math.min(direct, circular1, circular2, circular3);
 }
 
-function arrangeSekaHandOptimal(hand) {
+function arrangeSekaHandOptimal(hand, preferJokerDiscard = false) {
   if (!hand || hand.length <= 1) return { arrangedCards: hand || [], isWin: false };
 
   // 1. Check if winning hand
-  const winCheck = validateSekaWinningHand(hand);
+  const winCheck = validateSekaWinningHand(hand, null, preferJokerDiscard);
   if (winCheck.valid) {
     const sortedMelds = [...winCheck.melds].sort((a, b) => b.cards.length - a.cards.length);
     const arrangedMelds = sortedMelds.map(m => arrangeSekaMeld(m.cards));
@@ -666,7 +666,7 @@ function partition10CardsIntoSekaMelds(cards) {
  * If discardedCard is NOT passed: checks if ANY of the 11 cards can serve as the discard (ተጣይ)
  * leaving 10 cards that partition into 2 Tris + 1 Quatris.
  */
-function validateSekaWinningHand(hand, discardedCard = null) {
+function validateSekaWinningHand(hand, discardedCard = null, preferJokerDiscard = false) {
   if (!hand || (hand.length !== 10 && hand.length !== 11)) {
     return { valid: false, message: 'Invalid card count for winning check' };
   }
@@ -703,8 +703,12 @@ function validateSekaWinningHand(hand, discardedCard = null) {
     return { valid: false, message: 'Remaining 10 cards do not form 2 Tris and 1 Quatris' };
   }
 
-  // Check all possible 11 cards as discard
-  for (let i = 0; i < hand.length; i++) {
+  // Check all possible 11 cards as discard (prioritizing Jokers first when preferJokerDiscard is true)
+  const indices = hand.map((_, i) => i);
+  if (preferJokerDiscard) {
+    indices.sort((a, b) => (isSekaJoker(hand[b]) ? 1 : 0) - (isSekaJoker(hand[a]) ? 1 : 0));
+  }
+  for (const i of indices) {
     const testDiscard = hand[i];
     const remCards = hand.filter((_, idx) => idx !== i);
     const partition = partition10CardsIntoSekaMelds(remCards);

@@ -3354,6 +3354,10 @@ if (sekaWinBtn) {
       return;
     }
 
+    if (selectedCardsSet.size > 1) {
+      showSortToast('⚠️ ለመዝጋት 1 ተጣይ ካርታ ብቻ ይምረጡ (ወይም ምንም ሳይመርጡ ይጫኑ)!');
+      return;
+    }
     const discardCard = selectedCardId || (selectedCardsSet.size === 1 ? Array.from(selectedCardsSet)[0] : null);
     playCardSound();
     socket.emit('claim_seka_win', {
@@ -4286,8 +4290,10 @@ function partition10CardsIntoSekaMeldsClient(cards) {
   return { valid: false };
 }
 
-function arrangeSekaHandOptimal(hand) {
+function arrangeSekaHandOptimal(hand, preferJokerDiscard = false) {
   if (!hand || hand.length <= 1) return { arrangedCards: hand || [], isWin: false };
+
+  const shouldPreferJoker = preferJokerDiscard || (typeof currentGameState !== 'undefined' && currentGameState && !!currentGameState.jokerDouble);
 
   // 1. Check if winning 10-card or 11-card hand
   if (hand.length === 10) {
@@ -4299,7 +4305,11 @@ function arrangeSekaHandOptimal(hand) {
       };
     }
   } else if (hand.length === 11) {
-    for (let i = 0; i < hand.length; i++) {
+    const indices = hand.map((_, i) => i);
+    if (shouldPreferJoker) {
+      indices.sort((a, b) => (isSekaWildJoker(hand[b]) ? 1 : 0) - (isSekaWildJoker(hand[a]) ? 1 : 0));
+    }
+    for (const i of indices) {
       const candidateDiscard = hand[i];
       const remaining10 = hand.filter((_, idx) => idx !== i);
       const p10 = partition10CardsIntoSekaMeldsClient(remaining10);
@@ -5305,7 +5315,9 @@ function renderGame(state) {
       }
       const potVal = Number(state.pot) || 0;
       const stakeVal = Number(state.stakeAmount) || 0;
-      const netWinVal = potVal - Math.floor(Math.max(0, potVal - stakeVal) * 0.13);
+      const effectivePotVal = state.doubleWin ? (Number(state.effectivePot) || potVal * 2) : (Number(state.effectivePot) || potVal);
+      const effectiveStakeVal = state.doubleWin ? stakeVal * 2 : stakeVal;
+      const netWinVal = effectivePotVal - Math.floor(Math.max(0, effectivePotVal - effectiveStakeVal) * 0.13);
       if (state.winReason === 'MONTE' || state.winner === 'MONTE') {
         turnIndicator.textContent = `🃏 ሞንቴ (MONTE)! ካርታው ለ2ኛ ጊዜ ስላለቀ ጨዋታው አልቋል (5% ተቀንሶ 95% ተመልሷል)`;
         turnIndicator.style.color = '#fbbf24';
@@ -5319,6 +5331,11 @@ function renderGame(state) {
           ? `🏆 አሸንፈሃል! +${netWinVal.toLocaleString()} ETB (ተጋጣሚ አልተመለሰም)`
           : `❌ በ 60 ሰከንድ ውስጥ ስላልተመለስክ ተሸንፈሃል! (አሸናፊ፦ ${winnerName})`;
         turnIndicator.style.color = iWon ? '#4ade80' : '#ef4444';
+      } else if (state.doubleWin) {
+        turnIndicator.textContent = iWon
+          ? `🔥 DOUBLE 2× (ጆከር ለመሬት)! +${netWinVal.toLocaleString()} ETB አሸንፈሃል!`
+          : `🔥 DOUBLE 2× (ጆከር ለመሬት)! ተሸንፈሃል — አሸናፊ፦ ${winnerName}`;
+        turnIndicator.style.color = iWon ? '#fbbf24' : '#ef4444';
       } else {
         turnIndicator.textContent = iWon ? `🏆 አሸንፈሃል! +${netWinVal.toLocaleString()} ETB` : `❌ ተሸንፈሃል! አሸናፊ፦ ${winnerName}`;
         turnIndicator.style.color = iWon ? '#4ade80' : '#ef4444';

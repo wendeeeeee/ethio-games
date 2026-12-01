@@ -426,13 +426,20 @@ class SekaGameRoom {
       discardCard = hand.find(c => String(c.id) === String(discardCardId));
     }
 
-    // Check with specified discard card, or fallback to auto-detecting any valid discard card
-    let winCheck = discardCard ? validateSekaWinningHand(hand, discardCard) : null;
-    if (!winCheck || !winCheck.valid) {
-      const fallbackCheck = validateSekaWinningHand(hand, null);
-      if (fallbackCheck.valid) {
-        winCheck = fallbackCheck;
+    let winCheck = null;
+    if (discardCardId) {
+      if (!discardCard) {
+        return { success: false, message: 'የተመረጠው ካርታ እጅህ ላይ የለም!' };
       }
+      winCheck = validateSekaWinningHand(hand, discardCard, !!this.jokerDouble);
+      if (!winCheck || !winCheck.valid) {
+        return {
+          success: false,
+          message: '⚠️ በመረጡት ካርታ መዝጋት አይቻልም! ትክክለኛውን ተጣይ ካርታ ይምረጡ ወይም ምንም ሳይመርጡ «ሴካ አሸንፍ» ይጫኑ።'
+        };
+      }
+    } else {
+      winCheck = validateSekaWinningHand(hand, null, !!this.jokerDouble);
     }
 
     if (!winCheck || !winCheck.valid) {
@@ -504,6 +511,7 @@ class SekaGameRoom {
       status: this.status,
       stakeAmount: this.stakeAmount,
       pot: this.pot,
+      effectivePot: this.doubleWin ? (this.pot * 2) : this.pot,
       jokerDouble: this.jokerDouble,
       doubleEnabled: this.doubleEnabled,
       doubleWin: this.doubleWin,
