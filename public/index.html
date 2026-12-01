@@ -8,7 +8,7 @@
   <title>CONQUER - Ethiopian Card Betting Game</title>
   <!-- Telegram Web App SDK (Enables seamless Telegram Mini App mode) -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="styles.css?v=70">
+  <link rel="stylesheet" href="styles.css?v=77">
 </head>
 
 <body>
@@ -84,6 +84,15 @@
           <div class="home-card-title">ሴካ (Seka)</div>
           <div class="home-card-desc"> ካርታ • ፈጣን ውርርድ</div>
           <div class="home-card-btn active-btn">🃏 ሴካ ተጫወት (Play Seka) →</div>
+        </div>
+
+        <!-- 3. ETHIOPIAN DAMA (EGREGNA & TANKEGNA) -->
+        <div class="home-game-card seka-card" id="homeDamaBtn" role="button" tabindex="0">
+          <div class="active-live-badge">🔥 አሁን ክፍት ነው (Live)</div>
+          <div class="home-card-icon">♟️</div>
+          <div class="home-card-title">ዳማ (Dama)</div>
+          <div class="home-card-desc">እግረኛ እና ታንከኛ</div>
+          <div class="home-card-btn active-btn">♟️ ዳማ ተጫወት (Play Dama) →</div>
         </div>
       </div>
     </div>
@@ -301,6 +310,92 @@
       </details>
     </div>
 
+    <!-- DAMA SECTION (OPENS WHEN USER CLICKS DAMA) -->
+    <div id="damaLobbySection" style="display: none;">
+      <div style="margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between;">
+        <button id="backFromDamaBtn" class="back-home-btn">← ወደ ጨዋታ መምረጫ ተመለስ (Back)</button>
+      </div>
+
+      <div class="lobby-grid">
+        <!-- 1. Active Dama Rooms List -->
+        <div class="lobby-card">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+            <div class="card-title" style="margin-bottom: 0;">🟢 ክፍት የዳማ ጨዋታዎች</div>
+          </div>
+          <div id="damaRoomsListContainer">
+            <p style="color: #64748b; font-size: 13px;">ክፍት ጨዋታ የለም።</p>
+          </div>
+        </div>
+
+        <!-- 2. Create Dama Game / Play Bot -->
+        <div class="lobby-card">
+          <div class="card-title">♟️ Create Game (ዳማ ፍጠር)</div>
+          <div class="form-group">
+            <label>የጨዋታ ዓይነት (Dama Rule)</label>
+            <input type="hidden" id="damaModeSelect" value="egregna">
+            <div class="player-count-group">
+              <button type="button" class="player-count-btn active" data-target="damaModeSelect" data-value="egregna">🚶
+                እግረኛ (Egregna)</button>
+              <button type="button" class="player-count-btn" data-target="damaModeSelect" data-value="tankegna">🛡️ ታንከኛ
+                (Tankegna)</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="damaStakeInput">የውርርድ መጠን (ETB) <span
+                style="font-size: 11px; color: #10b981; font-weight: normal;">(ዝቅተኛው 5 ብር)</span></label>
+            <div style="position: relative;">
+              <input type="number" id="damaStakeInput" min="5" step="1" value="10" placeholder="የውርርድ መጠን ጻፍ (ቢያንስ 5)"
+                style="width: 100%; padding: 10px 14px; font-size: 15px; font-weight: 700; border-radius: 8px; border: 1.5px solid #cbd5e1; background: #fff; color: #0f172a; box-sizing: border-box;">
+              <span
+                style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-weight: 700; color: #64748b; font-size: 13px;">ETB</span>
+            </div>
+            <div style="display: flex; gap: 8px; row-gap: 12px; margin-top: 12px; flex-wrap: wrap;">
+              <button type="button" class="stake-chip" data-game="dama" data-stake="5"
+                onclick="document.getElementById('damaStakeInput').value=5;">5
+                ETB<span class="stake-live-badge" style="display: none;"></span></button>
+              <button type="button" class="stake-chip" data-game="dama" data-stake="10"
+                onclick="document.getElementById('damaStakeInput').value=10;">10
+                ETB<span class="stake-live-badge" style="display: none;"></span></button>
+              <button type="button" class="stake-chip" data-game="dama" data-stake="25"
+                onclick="document.getElementById('damaStakeInput').value=25;">25
+                ETB<span class="stake-live-badge" style="display: none;"></span></button>
+              <button type="button" class="stake-chip" data-game="dama" data-stake="50"
+                onclick="document.getElementById('damaStakeInput').value=50;">50
+                ETB<span class="stake-live-badge" style="display: none;"></span></button>
+              <button type="button" class="stake-chip" data-game="dama" data-stake="100"
+                onclick="document.getElementById('damaStakeInput').value=100;">100 ETB<span class="stake-live-badge"
+                  style="display: none;"></span></button>
+            </div>
+          </div>
+          <button class="btn-primary" id="createDamaRoomBtn">♟️ Create Game</button>
+          <button class="btn-primary btn-bot" id="playDamaBotBtn">🤖 በነጻ ተጫወት (Play Free)</button>
+        </div>
+      </div>
+
+      <!-- Recent Winners (Dama) -->
+      <div class="lobby-card" style="margin-top: 14px;">
+        <div class="card-title" style="font-size: 15px;">🏆 በቅርብ ያሸነፉ ተጫዋቾች</div>
+        <div id="damaRecentWinnersList" style="font-size: 13px; color: #64748b;">እስካሁን ያሸነፈ የለም</div>
+      </div>
+
+      <!-- Collapsible Dama Rules -->
+      <details class="rules-accordion">
+        <summary class="rules-summary">📜 የዳማ ህጎች (እግረኛ እና ታንከኛ)</summary>
+        <div class="rules-content">
+          <ol style="padding-left: 18px; line-height: 1.75; color: #334155; font-size: 13px;">
+            <li><strong>ሰሌዳ:</strong> 8×8 ዳማ ሰሌዳ ላይ እያንዳንዱ ተጫዋች 12 ጠጠር ይይዛል።</li>
+            <li><strong>🚶 እግረኛ (Egregna):</strong> ተራ ጠጠር ወደፊት ብቻ ይሄዳል እና ወደፊት ብቻ ይበላል፤ <strong>ተራ ጠጠር ንጉሥን
+                አይበላም</strong>። ንጉሥ 1 ካሬ ብቻ ወደፊት/ወደኋላ ይሄዳል።</li>
+            <li><strong>🛡️ ታንከኛ (Tankegna):</strong> ተራ ጠጠር <strong>ወደኋላም መብላት</strong> ይችላል፣ <strong>ንጉሥንም በጠጠር
+                መብላት</strong> ይችላል። ንጉሥ (ዳማ) በዲያጎናል ረጅም ርቀት ይበርራል።</li>
+            <li><strong>⚠️ መብላት ግዴታ (ኡፍ):</strong> የጠላት ጠጠር መብላት እየቻልክ ሳትበላ ከተንቀሳቀስክ <strong>መብላት የነበረበት ጠጠርህ
+                ይነሳል</strong>!</li>
+            <li><strong>ማሸነፍ:</strong> የተጋጣሚን ጠጠሮች ሁሉ ስትጨርስ ወይም መንቀሳቀሻ ሲያጣ ታሸንፋለህ!</li>
+          </ol>
+        </div>
+      </details>
+    </div>
+
   </div>
 
   <!-- GAME TABLE VIEW -->
@@ -330,7 +425,8 @@
       <!-- Opponent Area -->
       <div class="opponent-area">
         <div class="opponent-badge">
-          👤 <strong id="opponentNameDisplay">Opponent</strong> (<span id="opponentCardCount">13</span> cards)
+          👤 <strong id="opponentNameDisplay">Opponent</strong> (<span id="opponentCardCount">13</span> <span
+            id="opponentUnitLabel">ካርታ</span>)
         </div>
         <div class="opponent-cards" id="opponentCardsContainer">
           <!-- Back faces populated by JS -->
@@ -402,6 +498,14 @@
             style="padding: 10px 24px; font-size: 15px; font-weight: 800; background: linear-gradient(135deg, #059669, #10b981); border: 2px solid #34d399; border-radius: 10px; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.5); color: #fff;">
             🚪 ወደ ሎቢ ተመለስ (Back to Lobby)
           </button>
+        </div>
+      </div>
+
+      <!-- Dama Interactive 8x8 Board Area (Shown ONLY in Dama mode) -->
+      <div id="damaBoardArea" class="dama-board-area" style="display: none;">
+        <div id="damaBoardGrid" class="dama-board-grid"></div>
+        <div class="dama-counts-bar">
+          <button type="button" id="damaEfetaBtn" class="dama-efeta-btn">🖐️ እፈታ</button>
         </div>
       </div>
 
@@ -944,7 +1048,7 @@
 
   <!-- Socket.io & App Script -->
   <script src="/socket.io/socket.io.js"></script>
-  <script src="app.js?v=115"></script>
+  <script src="app.js?v=125"></script>
 </body>
 
 </html>

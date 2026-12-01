@@ -727,9 +727,9 @@ body.in-game .game-table {
 
 .home-two-boxes {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  max-width: 680px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 18px;
+  max-width: 960px;
   width: 100%;
   margin: 0 auto;
 }
@@ -4322,6 +4322,222 @@ body.in-game .user-profile-badge {
   color: #047857;
 }
 
+/* ============================================================
+   ETHIOPIAN DAMA 8x8 CHECKERBOARD UI
+   ============================================================ */
+.dama-board-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 6px auto 10px;
+}
+
+.dama-info-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dama-rule-badge {
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.dama-capture-alert {
+  background: rgba(220, 38, 38, 0.92);
+  border: 1px solid #fca5a5;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 12px;
+  border-radius: 999px;
+  animation: pulseDamaAlert 1.4s infinite;
+}
+
+@keyframes pulseDamaAlert {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.03); }
+}
+
+.dama-board-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(0, 1fr));
+  width: min(90vw, 58vh, 410px);
+  height: min(90vw, 58vh, 410px);
+  box-sizing: border-box;
+  /* Wooden tawela slab outer frame + black permanent marker border */
+  padding: 12px;
+  background:
+    repeating-linear-gradient(
+      92deg,
+      rgba(120, 72, 24, 0.06) 0px,
+      rgba(120, 72, 24, 0.06) 3px,
+      transparent 3px,
+      transparent 11px
+    ),
+    repeating-linear-gradient(
+      180deg,
+      rgba(92, 51, 16, 0.07) 0px,
+      rgba(92, 51, 16, 0.07) 2px,
+      transparent 2px,
+      transparent 18px
+    ),
+    linear-gradient(135deg, #d9b07e 0%, #c69458 48%, #b37d41 100%);
+  border: 3px solid #6b4218;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 245, 224, 0.35),
+    inset 0 0 0 12px rgba(139, 90, 43, 0.08),
+    0 14px 32px rgba(0, 0, 0, 0.65);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dama-square {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  /* Black marker grid line drawn between squares */
+  box-shadow: inset 0 0 0 0.85px #18181b;
+}
+
+.dama-square.light {
+  /* White painted/chalked square on wooden tawela */
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.35), rgba(226, 220, 205, 0.25)),
+    #f6f4ee;
+}
+
+.dama-square.dark {
+  /* Filled black permanent marker square on wood */
+  background:
+    repeating-linear-gradient(
+      -28deg,
+      rgba(255, 255, 255, 0.03) 0px,
+      rgba(255, 255, 255, 0.03) 2px,
+      rgba(0, 0, 0, 0.14) 2px,
+      rgba(0, 0, 0, 0.14) 5px
+    ),
+    #18181b;
+  cursor: pointer;
+}
+
+.dama-square.last-move {
+  box-shadow: inset 0 0 0 2px rgba(250, 204, 21, 0.45);
+}
+
+.dama-piece {
+  width: 86%;
+  height: 86%;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.14s ease, filter 0.14s ease;
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.6));
+}
+
+.dama-piece .korki-svg,
+.dama-piece .korki-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.dama-piece.is-king {
+  filter: drop-shadow(0 0 5px rgba(251, 191, 36, 0.9)) drop-shadow(0 4px 4px rgba(0, 0, 0, 0.65));
+}
+
+.dama-king-crown {
+  position: absolute;
+  top: -4%;
+  right: -4%;
+  width: 38%;
+  height: 38%;
+  border-radius: 50%;
+  background: #1e293b;
+  border: 1.5px solid #fbbf24;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.dama-piece.clickable {
+  cursor: pointer;
+}
+
+.dama-piece.selected {
+  transform: translateY(-3px) scale(1.13);
+  filter: drop-shadow(0 0 7px rgba(255, 255, 255, 0.9)) drop-shadow(0 6px 8px rgba(0, 0, 0, 0.65));
+}
+
+.dama-efeta-btn {
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.dama-efeta-btn:hover:not(:disabled) {
+  background: rgba(51, 65, 85, 0.95);
+}
+
+.dama-efeta-btn.active {
+  background: #92400e;
+  border-color: #fbbf24;
+  color: #fef08a;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.35);
+}
+
+.dama-efeta-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dama-counts-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.68);
+  padding: 5px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
 .simple-paste-btn {
   background: #f1f5f9;
   border: none;
@@ -4415,5 +4631,128 @@ body.in-game .user-profile-badge {
   .deposit-modal-content {
     width: 94%;
     padding: 18px 14px;
+  }
+}
+
+/* ============================================================
+   ZERO-SCROLL RESPONSIVE DAMA LAYOUT (ALL SCREEN SIZES)
+   ============================================================ */
+.dama-mode-tag,
+#gameModeBadge {
+  align-items: center;
+  gap: 5px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  border-radius: 999px;
+  padding: 3px 12px;
+  color: #fde68a;
+  font-size: clamp(11px, 1.5dvh, 13px);
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+body.in-game #gameView {
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.game-table.dama-active {
+  overflow: hidden !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+  padding: clamp(4px, 0.8dvh, 8px) 8px !important;
+  gap: clamp(2px, 0.7dvh, 8px);
+  justify-content: space-between !important;
+}
+
+.game-table.dama-active .table-top-bar {
+  flex: 0 0 auto;
+  padding: 3px 12px !important;
+  min-height: 0;
+}
+
+.game-table.dama-active .pot-badge {
+  font-size: clamp(11px, 1.6dvh, 14px);
+  padding: 3px 12px;
+}
+
+.game-table.dama-active .opponent-area {
+  flex: 0 0 auto;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.game-table.dama-active .opponent-badge {
+  font-size: clamp(11px, 1.5dvh, 13px);
+  padding: 3px 10px;
+  margin: 0;
+}
+
+.game-table.dama-active .dama-board-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0 auto !important;
+  gap: clamp(4px, 0.9dvh, 8px);
+  justify-content: center;
+}
+
+.game-table.dama-active .dama-board-grid {
+  --dama-board-size: clamp(140px, min(92vw, calc(100dvh - 245px), 440px), 440px);
+  width: var(--dama-board-size) !important;
+  height: var(--dama-board-size) !important;
+  padding: clamp(5px, 1.3vmin, 11px) !important;
+  flex-shrink: 0;
+}
+
+.game-table.dama-active .dama-counts-bar {
+  flex: 0 0 auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+  gap: 10px;
+}
+
+.game-table.dama-active .player-hand-container {
+  flex: 0 0 auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 100%;
+}
+
+.game-table.dama-active .hand-status-bar {
+  display: flex !important;
+  margin: 0 0 4px 0 !important;
+  padding: 4px 14px !important;
+  font-size: clamp(11px, 1.5dvh, 13px) !important;
+  min-width: 180px;
+  max-width: 96vw;
+}
+
+.game-table.dama-active .hand-controls {
+  margin: 0 !important;
+  padding-bottom: env(safe-area-inset-bottom, 2px);
+}
+
+.game-table.dama-active .hand-controls .ctrl-btn {
+  padding: 5px 14px !important;
+  font-size: 12px !important;
+}
+
+@media (max-height: 620px) {
+  body.in-game .app-header {
+    padding: 3px 12px !important;
+  }
+
+  .game-table.dama-active .dama-board-grid {
+    --dama-board-size: clamp(130px, min(90vw, calc(100dvh - 210px), 400px), 400px);
   }
 }

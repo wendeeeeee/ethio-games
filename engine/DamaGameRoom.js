@@ -1,0 +1,454 @@
+// engine/DamaGameRoom.js
+const {
+  createInitialDamaBoard,
+  getAllLegalMovesForSide,
+  getPiecesWithCaptures,
+  countPieces,
+  applyDamaMove
+} = require('./damaRules');
+const walletManager = require('./walletManager');
+
+class DamaGameRoom {
+  constructor(roomId, creator, stakeAmount = 10, options = {}) {
+    this.roomId = roomId;
+    this.gameType = 'DAMA';
+    this.mode = (options && options.mode === 'tankegna') ? 'tankegna' : 'egregna'; // 'egregna' | 'tankegna'
+    this.creator = creator; // { id, name, socketId } -> Side 'W'
+    this.joiner = null;     // { id, name, socketId } -> Side 'B'
+    this.players = [creator];
+    this.maxPlayers = 2;
+    this.stakeAmount = stakeAmount;
+    this.pot = 0;
+    this.isFreeBot = false;
+
+    this.board = createInitialDamaBoard();
+    this.sideMap = {
+      W: creator,
+      B: null
+    };
+    this.status = 'WAITING'; // WAITING, PLAYING, FINISHED, EXPIRED
+    this.currentTurnPlayerId = null;
+    this.mustContinueFrom = null;
+    this.pendingHuff = null;
+    this.lastMove = null;
+    this.winner = null;
+    this.winReason = null;
+    this.forfeitedPlayer = null;
+    this.logs = [];
+
+    this.turnTimer = null;
+    this.turnDeadline = null;
+    this.temporarilyLeft = {};
+    this.leaveTimeouts = {};
+    this.onTurnTimeoutCallback = null;
+    this.onLeaveTimeoutCallback = null;
+
+    this.log(`♟️ የዳማ ጨዋታ ተፈጠረ በ ${creator.name} (${stakeAmount} ETB)!`);
+  }
+
+  clearAllTimers() {
+    if (this.turnTimer) {
+      clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+    }
+    this.turnDeadline = null;
+    if (this.leaveTimeouts) {
+      for (const uid in this.leaveTimeouts) {
+        clearTimeout(this.leaveTimeouts[uid]);
+      }
+      this.leaveTimeouts = {};
+    }
+  }
+
+  log(message) {
+    const time = new Date().toLocaleTimeString();
+    this.logs.unshift(`[${time}] ${message}`);
+    if (this.logs.length > 50) this.logs.pop();
+  }
+
+  getPlayerSide(playerId) {
+    if (this.creator && this.creator.id === playerId) return 'W';
+    if (this.joiner && this.joiner.id === playerId) return 'B';
+    return null;
+  }
+
+  getOpponent(playerId) {
+    return this.players.find(p => p && p.id !== playerId) || null;
+  }
+
+  resetTurnTimer(onTimeout) {
+    if (this.turnTimer) {
+      clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+    }
+    if (this.status !== 'PLAYING') {
+      this.turnDeadline = null;
+      return;
+    }
+    this.turnDeadline = Date.now() + 60 * 1000;
+    const cb = onTimeout || this.onTurnTimeoutCallback;
+    this.turnTimer = setTimeout(() => {
+      if (this.status === 'PLAYING') {
+        this.handleTurnTimeout(cb);
+      }
+    }, 60 * 1000);
+  }
+
+  checkTurnTimeout() {
+    if (this.status !== 'PLAYING') return;
+    if (this.turnDeadline && Date.now() >= this.turnDeadline - 500) {
+      this.handleTurnTimeout(this.onTurnTimeoutCallback);
+    }
+  }
+
+  handleTurnTimeout(onTimeout) {
+    if (this.status !== 'PLAYING') return;
+    const timedOutId = this.currentTurnPlayerId;
+    const timedOutPlayer = this.players.find(p => p.id === timedOutId) || { id: timedOutId, name: 'Player' };
+    const winner = this.getOpponent(timedOutId);
+
+    this.status = 'FINISHED';
+    this.winner = winner;
+    this.winReason = 'TIMEOUT_FORFEIT';
+    this.forfeitedPlayer = { id: timedOutPlayer.id, name: timedOutPlayer.name };
+    this.clearAllTimers();
+
+    if (winner && !this.isFreeBot && this.stakeAmount > 0) {
+      walletManager.payoutWinner(this.roomId, winner.id);
+    }
+    this.log(`⏰ ${timedOutPlayer.name} በ 60 ሰከንድ ውስጥ ስላልተንቀሳቀሰ ተሸንፏል! ${winner ? winner.name : 'ተጋጣሚ'} አሸነፈ!`);
+    if (onTimeout) onTimeout(this, winner, timedOutPlayer, true);
+  }
+
+  playerLeaveTemp(userId, onTimeout) {
+    if (this.status !== 'PLAYING' || this.isFreeBot) return;
+    if (!this.players.some(p => p.id === userId)) return;
+
+    const deadline = Date.now() + 60 * 1000;
+    this.temporarilyLeft[userId] = { leftAt: Date.now(), deadline };
+
+    if (this.currentTurnPlayerId === userId && this.turnTimer) {
+      clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+      this.turnDeadline = null;
+    }
+
+    if (this.leaveTimeouts[userId]) {
+      clearTimeout(this.leaveTimeouts[userId]);
+    }
+    const cb = onTimeout || this.onLeaveTimeoutCallback;
+    this.leaveTimeouts[userId] = setTimeout(() => {
+      if (this.status === 'PLAYING' && this.temporarilyLeft[userId]) {
+        delete this.leaveTimeouts[userId];
+        delete this.temporarilyLeft[userId];
+        const leaver = this.players.find(p => p.id === userId) || { id: userId, name: 'Player' };
+        const winner = this.getOpponent(userId);
+        this.status = 'FINISHED';
+        this.winner = winner;
+        this.winReason = 'ABANDON_FORFEIT';
+        this.forfeitedPlayer = { id: leaver.id, name: leaver.name };
+        this.clearAllTimers();
+        if (winner && !this.isFreeBot && this.stakeAmount > 0) {
+          walletManager.payoutWinner(this.roomId, winner.id);
+        }
+        this.log(`❌ ${leaver.name} በ 1 ደቂቃ ውስጥ ስላልተመለሰ ተሸንፏል!`);
+        if (cb) cb(this, winner, leaver, true);
+      }
+    }, 60 * 1000);
+  }
+
+  playerReturn(userId) {
+    if (this.leaveTimeouts && this.leaveTimeouts[userId]) {
+      clearTimeout(this.leaveTimeouts[userId]);
+      delete this.leaveTimeouts[userId];
+    }
+    if (this.temporarilyLeft && this.temporarilyLeft[userId]) {
+      delete this.temporarilyLeft[userId];
+      if (this.status === 'PLAYING' && this.currentTurnPlayerId === userId) {
+        this.resetTurnTimer(this.onTurnTimeoutCallback);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  join(player) {
+    if (this.players.length >= this.maxPlayers) return { success: false, message: 'Room already full' };
+    if (this.players.some(p => p.id === player.id)) return { success: false, message: 'Already in room' };
+
+    this.players.push(player);
+    this.joiner = player;
+    this.sideMap.B = player;
+
+    if (this.isFreeBot || this.stakeAmount <= 0) {
+      this.pot = 0;
+    } else {
+      const escrowResult = walletManager.lockEscrow(this.roomId, this.players.map(p => p.id), this.stakeAmount, { lockMultiplier: 1 });
+      if (!escrowResult.success) {
+        this.players.pop();
+        this.joiner = null;
+        this.sideMap.B = null;
+        return { success: false, message: escrowResult.message };
+      }
+      this.pot = escrowResult.pot;
+    }
+
+    this.status = 'PLAYING';
+    this.currentTurnPlayerId = this.creator.id; // Side 'W' moves first
+    this.mustContinueFrom = null;
+    this.resetTurnTimer();
+    this.log(`🎮 ${player.name} ተቀላቅሏል! ጨዋታው ተጀመረ — ${this.creator.name} ይጀምራል።`);
+    return { success: true, started: true };
+  }
+
+  makeMove(playerId, fromR, fromC, toR, toC) {
+    if (this.status !== 'PLAYING') {
+      return { success: false, message: 'ጨዋታው በሂደት ላይ አይደለም!' };
+    }
+    if (this.currentTurnPlayerId !== playerId) {
+      return { success: false, message: 'የአንተ ተራ አይደለም!' };
+    }
+    const side = this.getPlayerSide(playerId);
+    if (!side) {
+      return { success: false, message: 'ተጫዋች አልተገኘም!' };
+    }
+
+    const res = applyDamaMove(
+      this.board,
+      side,
+      Number(fromR),
+      Number(fromC),
+      Number(toR),
+      Number(toC),
+      this.mode,
+      this.mustContinueFrom
+    );
+
+    if (!res.valid) {
+      return { success: false, message: res.message };
+    }
+
+    this.board = res.board;
+    this.mustContinueFrom = res.mustContinueFrom;
+    this.pendingHuff = null;
+    this.lastMove = {
+      from: { r: Number(fromR), c: Number(fromC) },
+      to: { r: Number(toR), c: Number(toC) },
+      isCapture: res.isCapture,
+      capturedPiece: res.capturedPiece,
+      huffedPiece: null,
+      promoted: res.promoted,
+      by: playerId
+    };
+
+    const playerName = (this.players.find(p => p.id === playerId) || {}).name || 'Player';
+    if (res.isCapture) {
+      this.log(`⚔️ ${playerName} ጠጠር በላ!`);
+    }
+    if (res.promoted) {
+      this.log(`👑 ${playerName} ዳማ (ንጉሥ) አደረገ!`);
+    }
+
+    if (res.winnerSide) {
+      const winnerObj = this.sideMap[res.winnerSide] || this.players.find(p => p.id === playerId);
+      this.status = 'FINISHED';
+      this.winner = winnerObj;
+      this.winReason = res.winReason || 'ALL_CAPTURED';
+      this.mustContinueFrom = null;
+      this.pendingHuff = null;
+      this.clearAllTimers();
+
+      let payout = null;
+      if (!this.isFreeBot && this.stakeAmount > 0 && winnerObj) {
+        payout = walletManager.payoutWinner(this.roomId, winnerObj.id);
+      }
+      this.log(`🏆 ${winnerObj ? winnerObj.name : 'Player'} ዳማውን አሸነፈ!`);
+      return {
+        success: true,
+        isWin: true,
+        huffedPiece: null,
+        promoted: res.promoted,
+        turnFinished: true,
+        payout
+      };
+    }
+
+    if (res.turnFinished) {
+      const opp = this.getOpponent(playerId);
+      if (opp) {
+        this.currentTurnPlayerId = opp.id;
+        if (res.missedCapturePieces && res.missedCapturePieces.length > 0) {
+          this.pendingHuff = {
+            offenderSide: side,
+            byPlayerId: opp.id,
+            pieces: res.missedCapturePieces
+          };
+        }
+      }
+      this.mustContinueFrom = null;
+    }
+
+    this.resetTurnTimer();
+    return {
+      success: true,
+      isWin: false,
+      huffedPiece: null,
+      promoted: res.promoted,
+      mustContinueFrom: this.mustContinueFrom,
+      turnFinished: res.turnFinished
+    };
+  }
+
+  callEfeta(playerId, targetR, targetC) {
+    if (this.status !== 'PLAYING') {
+      return { success: false, message: 'ጨዋታው በሂደት ላይ አይደለም!' };
+    }
+    if (this.currentTurnPlayerId !== playerId) {
+      return { success: false, message: 'የአንተ ተራ አይደለም!' };
+    }
+    if (this.mustContinueFrom) {
+      return { success: false, message: '⚠️ ይህ እንቅስቃሴ አይፈቀድም!' };
+    }
+    const r = Number(targetR);
+    const c = Number(targetC);
+    if (!this.pendingHuff || this.pendingHuff.byPlayerId !== playerId) {
+      return { success: true, hit: false, message: '❌ ይህ ጠጠር መብላት አልቻለም ነበር!' };
+    }
+    const offenderSide = this.pendingHuff.offenderSide;
+    const isMatch = this.pendingHuff.pieces.some(p => p.r === r && p.c === c);
+    const targetPiece = this.board[r] && this.board[r][c];
+    this.pendingHuff = null; // 1 Efeta attempt per turn
+
+    if (!isMatch || !targetPiece || targetPiece.side !== offenderSide) {
+      return { success: true, hit: false, message: '❌ ይህ ጠጠር መብላት አልቻለም ነበር!' };
+    }
+
+    const removed = { ...targetPiece, r, c };
+    this.board[r][c] = null;
+    const playerName = (this.players.find(p => p.id === playerId) || {}).name || 'Player';
+    this.log(`🖐️ ${playerName} እፈታ ብሎ ጠጠር አነሳ!`);
+
+    const counts = countPieces(this.board);
+    if (counts[offenderSide] === 0) {
+      const winnerObj = this.players.find(p => p.id === playerId);
+      this.status = 'FINISHED';
+      this.winner = winnerObj;
+      this.winReason = 'ALL_CAPTURED';
+      this.clearAllTimers();
+      let payout = null;
+      if (!this.isFreeBot && this.stakeAmount > 0 && winnerObj) {
+        payout = walletManager.payoutWinner(this.roomId, winnerObj.id);
+      }
+      this.log(`🏆 ${winnerObj ? winnerObj.name : 'Player'} ዳማውን አሸነፈ!`);
+      return { success: true, hit: true, removed, isWin: true, payout };
+    }
+
+    this.resetTurnTimer();
+    return { success: true, hit: true, removed, isWin: false };
+  }
+
+  getPublicState(forPlayerId) {
+    const mySide = this.getPlayerSide(forPlayerId) || 'W';
+    const opp = this.getOpponent(forPlayerId);
+    const counts = countPieces(this.board);
+    const isMyTurn = this.status === 'PLAYING' && this.currentTurnPlayerId === forPlayerId;
+
+    return {
+      roomId: this.roomId,
+      gameType: 'DAMA',
+      damaMode: this.mode,
+      status: this.status,
+      stakeAmount: this.stakeAmount,
+      pot: this.pot,
+      maxPlayers: this.maxPlayers,
+      playersCount: this.players.length,
+      creator: { id: this.creator.id, name: this.creator.name },
+      joiner: this.joiner ? { id: this.joiner.id, name: this.joiner.name } : null,
+      players: this.players.map(p => ({ id: p.id, name: p.name })),
+      opponentName: opp ? opp.name : 'ተጋጣሚ',
+      mySide,
+      board: this.board,
+      counts,
+      capturedCounts: {
+        W: 12 - counts.W,
+        B: 12 - counts.B
+      },
+      mustContinueFrom: null,
+      mustCaptureAvailable: false,
+      legalMoves: [],
+      lastMove: this.lastMove,
+      currentTurnPlayerId: this.currentTurnPlayerId,
+      isMyTurn,
+      winner: this.winner,
+      winReason: this.winReason,
+      turnDeadline: this.turnDeadline,
+      turnSecondsLeft: this.turnDeadline ? Math.max(0, Math.round((this.turnDeadline - Date.now()) / 1000)) : 60,
+      temporarilyLeft: this.temporarilyLeft || {},
+      forfeitedPlayer: this.forfeitedPlayer,
+      logs: this.logs.slice(0, 10)
+    };
+  }
+}
+
+class DamaBotPlayer {
+  constructor(room, botId) {
+    this.room = room;
+    this.botId = botId;
+  }
+
+  takeTurn(onUpdate) {
+    if (!this.room || this.room.status !== 'PLAYING') return;
+    if (this.room.currentTurnPlayerId !== this.botId) return;
+
+    setTimeout(() => {
+      if (!this.room || this.room.status !== 'PLAYING') return;
+      if (this.room.currentTurnPlayerId !== this.botId) return;
+
+      const side = this.room.getPlayerSide(this.botId);
+      const moves = getAllLegalMovesForSide(this.room.board, side, this.room.mode, this.room.mustContinueFrom);
+      if (!moves || moves.length === 0) return;
+
+      // Always capture if capture exists (avoids Huff penalty!)
+      const captures = moves.filter(m => m.isCapture);
+      let chosen = null;
+
+      if (captures.length > 0) {
+        // Score captures: capturing a King or promoting is best
+        captures.sort((a, b) => {
+          const targetA = this.room.board[a.captured.r]?.[a.captured.c];
+          const targetB = this.room.board[b.captured.r]?.[b.captured.c];
+          const scoreA = (targetA && targetA.isKing ? 5 : 1) + ((side === 'B' ? a.to.r === 7 : a.to.r === 0) ? 3 : 0);
+          const scoreB = (targetB && targetB.isKing ? 5 : 1) + ((side === 'B' ? b.to.r === 7 : b.to.r === 0) ? 3 : 0);
+          return scoreB - scoreA;
+        });
+        chosen = captures[0];
+      } else {
+        // Evaluate simple moves: prefer promotion and avoid landing where opponent can immediately capture
+        const oppSide = side === 'W' ? 'B' : 'W';
+        const scored = moves.map(m => {
+          const sim = applyDamaMove(this.room.board, side, m.from.r, m.from.c, m.to.r, m.to.c, this.room.mode, null);
+          let score = Math.random() * 0.5;
+          if (sim.promoted) score += 10;
+          if (sim.board) {
+            const oppCaps = getPiecesWithCaptures(sim.board, oppSide, this.room.mode);
+            if (oppCaps.length > 0) score -= 6;
+          }
+          // Prefer advancing pieces
+          score += side === 'B' ? m.to.r * 0.2 : (7 - m.to.r) * 0.2;
+          return { move: m, score };
+        });
+        scored.sort((a, b) => b.score - a.score);
+        chosen = scored[0].move;
+      }
+
+      const res = this.room.makeMove(this.botId, chosen.from.r, chosen.from.c, chosen.to.r, chosen.to.c);
+      if (onUpdate) onUpdate(this.room, res);
+
+      if (this.room.status === 'PLAYING' && this.room.currentTurnPlayerId === this.botId) {
+        this.takeTurn(onUpdate);
+      }
+    }, 700);
+  }
+}
+
+module.exports = { DamaGameRoom, DamaBotPlayer };

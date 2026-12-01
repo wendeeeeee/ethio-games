@@ -342,9 +342,10 @@ function showActiveGameReturnBanner(roomId, deadline, gameType) {
   activeGameReturnRoomId = roomId;
   if (!activeGameReturnBanner) return;
   const returnBannerGameName = document.getElementById('returnBannerGameName');
-  const isSeka = gameType === 'SEKA' || (currentGameState && currentGameState.gameType === 'SEKA') || String(roomId || '').startsWith('seka_');
+  const isDama = gameType === 'DAMA' || (currentGameState && currentGameState.gameType === 'DAMA') || String(roomId || '').startsWith('dama_');
+  const isSeka = !isDama && (gameType === 'SEKA' || (currentGameState && currentGameState.gameType === 'SEKA') || String(roomId || '').startsWith('seka_'));
   if (returnBannerGameName) {
-    returnBannerGameName.textContent = isSeka ? 'በሴካ ጨዋታ ላይ ነዎት' : 'በኮንከር ጨዋታ ላይ ነዎት';
+    returnBannerGameName.textContent = isDama ? 'በዳማ ጨዋታ ላይ ነዎት' : (isSeka ? 'በሴካ ጨዋታ ላይ ነዎት' : 'በኮንከር ጨዋታ ላይ ነዎት');
   }
   activeGameReturnBanner.style.display = 'block';
 
@@ -385,7 +386,7 @@ if (leaveGameBtn) {
     isTemporarilyOut = true;
     activeGameReturnRoomId = currentRoomId;
     socket.emit('leave_seka_table_temp', { roomId: currentRoomId, userId });
-    showActiveGameReturnBanner(currentRoomId, Date.now() + 60 * 1000);
+    showActiveGameReturnBanner(currentRoomId, Date.now() + 60 * 1000, currentGameState.gameType);
     switchToLobbyView();
     playCardSound();
     showSortToast('🚪 ከጠረጴዛው ወጥተዋል! በ 60s ውስጥ ካልተመለሱ በነባሪ ይሸነፋሉ');
@@ -441,8 +442,10 @@ function updateTurnDisplay(state) {
   sec = Math.min(60, Math.max(0, sec));
 
   if (isMyTurn) {
-    const actionHint = s.turnState === 'AWAITING_DISCARD' ? '— 1 ካርታ ጣል' : '— ካርታ ሳብ / አንሳ';
-    turnIndicator.innerHTML = `🔥 የአንተ ተራ <span style="font-size: 13px; font-weight: 800; color: #fef08a;">${actionHint}</span> <span style="font-size: 15px; font-weight: 900; color: ${sec <= 15 ? '#ef4444' : '#fef08a'}; margin-left: 6px;">(⏳ ${sec}s)</span>`;
+    const actionHint = s.gameType === 'DAMA'
+      ? ''
+      : (s.turnState === 'AWAITING_DISCARD' ? '— 1 ካርታ ጣል' : '— ካርታ ሳብ / አንሳ');
+    turnIndicator.innerHTML = `🔥 የአንተ ተራ${actionHint ? ` <span style="font-size: 13px; font-weight: 800; color: #fef08a;">${actionHint}</span>` : ''} <span style="font-size: 15px; font-weight: 900; color: ${sec <= 15 ? '#ef4444' : '#fef08a'}; margin-left: 6px;">(⏳ ${sec}s)</span>`;
     turnIndicator.style.color = '#4ade80';
   } else {
     turnIndicator.innerHTML = `👤 የ${oppName} ተራ <span style="font-size: 14px; font-weight: 800; color: ${sec <= 15 ? '#ef4444' : '#cbd5e1'}; margin-left: 6px;">(⏳ ${sec}s)</span>`;
@@ -456,12 +459,12 @@ function updateTurnDisplay(state) {
     else turnTimerBadge.classList.remove('urgent');
   }
 
-  // Trigger server timeout check immediately when visible 60s countdown reaches 0s in Conquer
+  // Trigger server timeout check immediately when visible 60s countdown reaches 0s
   if (sec <= 0 && s.gameType !== 'SEKA' && currentRoomId) {
     const now = Date.now();
     if (!s._lastTimeoutPing || now - s._lastTimeoutPing >= 2000) {
       s._lastTimeoutPing = now;
-      socket.emit('check_conquer_timeout', { roomId: currentRoomId });
+      socket.emit(s.gameType === 'DAMA' ? 'check_dama_timeout' : 'check_conquer_timeout', { roomId: currentRoomId });
     }
   }
 }
@@ -1259,6 +1262,7 @@ function renderRecentWinners(list) {
   const arr = Array.isArray(list) ? list : [];
   const sekaEl = document.getElementById('sekaRecentWinnersList');
   const conquerEl = document.getElementById('conquerRecentWinnersList');
+  const damaEl = document.getElementById('damaRecentWinnersList');
 
   const formatRows = (items) => {
     if (!items || items.length === 0) return '<div style="color: #64748b; font-size: 13px;">እስካሁን ያሸነፈ የለም</div>';
@@ -1272,6 +1276,7 @@ function renderRecentWinners(list) {
 
   if (sekaEl) sekaEl.innerHTML = formatRows(arr.filter(w => w.gameType === 'SEKA'));
   if (conquerEl) conquerEl.innerHTML = formatRows(arr.filter(w => w.gameType === 'CONQUER'));
+  if (damaEl) damaEl.innerHTML = formatRows(arr.filter(w => w.gameType === 'DAMA'));
 }
 
 async function loadRecentWinners() {
@@ -1293,6 +1298,7 @@ function renderOnlinePlayers(data) {
   if (!data) return;
   const sekaByStake = data.sekaByStake || {};
   const conquerByStake = data.conquerByStake || {};
+  const damaByStake = data.damaByStake || {};
 
   document.querySelectorAll('.stake-chip[data-game][data-stake]').forEach(chip => {
     const game = chip.getAttribute('data-game');
@@ -1300,7 +1306,7 @@ function renderOnlinePlayers(data) {
     const badge = chip.querySelector('.stake-live-badge');
     if (!badge) return;
 
-    const map = game === 'seka' ? sekaByStake : conquerByStake;
+    const map = game === 'seka' ? sekaByStake : (game === 'dama' ? damaByStake : conquerByStake);
     const count = Number(map[stake] || 0);
     if (count > 0) {
       badge.textContent = `🟢 ${count}`;
@@ -1329,6 +1335,17 @@ socket.on('online_players_updated', (data) => {
 
 socket.on('player_timed_out', ({ winnerName, loserName, message }) => {
   hideActiveGameReturnBanner();
+  const isDamaGame = (currentGameState && currentGameState.gameType === 'DAMA') || (message && message.includes('ጠጠር'));
+  if (isDamaGame) {
+    if (loserName && playerName && loserName === playerName) {
+      showSortToast(`❌ በ 60 ሰከንድ ውስጥ ጠጠር ስላላንቀሳቀስክ ተሸንፈሃል! (${winnerName || 'ተጋጣሚ'} አሸነፈ)`);
+    } else if (winnerName && playerName && winnerName === playerName) {
+      showSortToast(`🏆 አሸንፈሃል! ${loserName || 'ተጋጣሚ'} በ 60 ሰከንድ ውስጥ ጠጠር ስላላንቀሳቀሰ አሸነፍክ!`);
+    } else {
+      showSortToast(message || '⏰ ተጫዋች በ 1 ደቂቃ ውስጥ ጠጠር ስላላንቀሳቀሰ ተሸንፏል!');
+    }
+    return;
+  }
   if (loserName && playerName && loserName === playerName) {
     showSortToast(`❌ በ 60 ሰከንድ ውስጥ ካርታ ስላልጣልክ ተሸንፈሃል! (${winnerName || 'ተጋጣሚ'} አሸነፈ)`);
   } else if (winnerName && playerName && winnerName === playerName) {
@@ -1543,7 +1560,7 @@ socket.on('seka_game_state', (state) => {
       const deadline = state.temporarilyLeft && state.temporarilyLeft[userId]
         ? state.temporarilyLeft[userId].deadline
         : (Date.now() + 60 * 1000);
-      showActiveGameReturnBanner(state.roomId, deadline);
+      showActiveGameReturnBanner(state.roomId, deadline, 'SEKA');
     } else {
       hideActiveGameReturnBanner();
       if (homeGameSelectView) homeGameSelectView.style.display = 'none';
@@ -1567,17 +1584,115 @@ socket.on('seka_game_state', (state) => {
   renderGame(state);
 });
 
-// Game Selector (Home Page: Conquer vs Seka)
+// Real-Time Game State Sync (Dama)
+let selectedDamaSquare = null;
+let isDamaEfetaMode = false;
+
+const damaEfetaBtn = document.getElementById('damaEfetaBtn');
+if (damaEfetaBtn) {
+  damaEfetaBtn.addEventListener('click', () => {
+    if (!currentGameState || currentGameState.gameType !== 'DAMA' || currentGameState.status !== 'PLAYING' || !currentGameState.isMyTurn) return;
+    isDamaEfetaMode = !isDamaEfetaMode;
+    selectedDamaSquare = null;
+    playCardSound();
+    renderDamaBoard(currentGameState);
+  });
+}
+
+socket.on('dama_room_created', ({ roomId, isBot }) => {
+  currentRoomId = roomId;
+  selectedDamaSquare = null;
+  isDamaEfetaMode = false;
+  localStorage.setItem('conquer_active_room_id', roomId);
+  if (isBot) {
+    switchToGameView();
+  } else {
+    currentWaitingRoomId = roomId;
+    playCardSound();
+    showSortToast('⏳ የዳማ ጨዋታ ተፈጥሯል! ተጋጣሚ እየተጠበቀ ነው...');
+    refreshDamaRoomsList();
+  }
+});
+
+socket.on('dama_efeta_hit', ({ message }) => {
+  showSortToast(message || '🖐️ እፈታ! ጠጠር ተነስቷል!');
+  playCardSound();
+});
+
+socket.on('dama_reconnect_success', ({ roomId }) => {
+  currentRoomId = roomId;
+});
+
+socket.on('dama_game_state', (state) => {
+  if (state.roomId !== currentRoomId) {
+    selectedDamaSquare = null;
+    isDamaEfetaMode = false;
+    currentRoomId = state.roomId;
+  }
+  if (state.status === 'WAITING') {
+    localStorage.setItem('conquer_active_room_id', state.roomId);
+    refreshDamaRoomsList();
+    return;
+  }
+  if (state.status === 'PLAYING') {
+    localStorage.setItem('conquer_active_room_id', state.roomId);
+  } else if (state.status === 'FINISHED' || state.status === 'EXPIRED') {
+    localStorage.removeItem('conquer_active_room_id');
+  }
+
+  const userIsTemporarilyAway = isTemporarilyOut || (activeGameReturnRoomId === state.roomId);
+  if (state.status === 'PLAYING') {
+    closeWaitingForOpponentModal();
+    if (userIsTemporarilyAway) {
+      const deadline = state.temporarilyLeft && state.temporarilyLeft[userId]
+        ? state.temporarilyLeft[userId].deadline
+        : (Date.now() + 60 * 1000);
+      showActiveGameReturnBanner(state.roomId, deadline, 'DAMA');
+    } else {
+      hideActiveGameReturnBanner();
+      if (homeGameSelectView) homeGameSelectView.style.display = 'none';
+      if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+      if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+      if (damaLobbySection) damaLobbySection.style.display = 'none';
+      if (lobbyView) lobbyView.style.display = 'none';
+      if (gameView.style.display === 'none') {
+        switchToGameView();
+      }
+    }
+  }
+
+  if (state.status === 'FINISHED') {
+    isTemporarilyOut = false;
+    selectedDamaSquare = null;
+    isDamaEfetaMode = false;
+    hideActiveGameReturnBanner();
+  }
+
+  if (!state.isMyTurn) {
+    selectedDamaSquare = null;
+    isDamaEfetaMode = false;
+  }
+
+  currentGameState = state;
+  renderGame(state);
+});
+
+// Game Selector (Home Page: Conquer vs Seka vs Dama)
 let lastLobbyGameType = localStorage.getItem('conquer_last_game_type') || 'SEKA';
 const homeGameSelectView = document.getElementById('homeGameSelectView');
 const homeConquerBtn = document.getElementById('homeConquerBtn');
 const homeSekaBtn = document.getElementById('homeSekaBtn');
+const homeDamaBtn = document.getElementById('homeDamaBtn');
 const backToHomeBtn = document.getElementById('backToHomeBtn');
 const backFromConquerBtn = document.getElementById('backFromConquerBtn');
+const backFromDamaBtn = document.getElementById('backFromDamaBtn');
 const sekaLobbySection = document.getElementById('sekaLobbySection');
 const conquerLobbySection = document.getElementById('conquerLobbySection');
+const damaLobbySection = document.getElementById('damaLobbySection');
 const createSekaRoomBtn = document.getElementById('createSekaRoomBtn');
 const playSekaBotBtn = document.getElementById('playSekaBotBtn');
+const createDamaRoomBtn = document.getElementById('createDamaRoomBtn');
+const playDamaBotBtn = document.getElementById('playDamaBotBtn');
 const conquerComingSoonModal = document.getElementById('conquerComingSoonModal');
 const goToSekaFromModalBtn = document.getElementById('goToSekaFromModalBtn');
 const closeConquerModalBtn = document.getElementById('closeConquerModalBtn');
@@ -1587,6 +1702,7 @@ if (localStorage.getItem('conquer_active_room_id')) {
   if (homeGameSelectView) homeGameSelectView.style.display = 'none';
   if (sekaLobbySection) sekaLobbySection.style.display = 'none';
   if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+  if (damaLobbySection) damaLobbySection.style.display = 'none';
   if (lobbyView) lobbyView.style.display = 'none';
 
   // Safety fallback: if reconnect doesn't respond within 5 seconds, restore lobby
@@ -1612,6 +1728,7 @@ if (homeSekaBtn) {
     localStorage.setItem('conquer_last_game_type', 'SEKA');
     if (homeGameSelectView) homeGameSelectView.style.display = 'none';
     if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+    if (damaLobbySection) damaLobbySection.style.display = 'none';
     if (sekaLobbySection) sekaLobbySection.style.display = 'block';
     refreshSekaRoomsList();
   });
@@ -1629,8 +1746,25 @@ if (homeConquerBtn) {
     if (cNameDisplay) cNameDisplay.textContent = playerName || 'ተጫዋች';
     if (homeGameSelectView) homeGameSelectView.style.display = 'none';
     if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+    if (damaLobbySection) damaLobbySection.style.display = 'none';
     if (conquerLobbySection) conquerLobbySection.style.display = 'block';
     refreshRoomsList();
+  });
+}
+
+if (homeDamaBtn) {
+  homeDamaBtn.addEventListener('click', () => {
+    playCardSound();
+    if (!requireAuth('⚠️ ዳማ ለመጫወት እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) {
+      return;
+    }
+    lastLobbyGameType = 'DAMA';
+    localStorage.setItem('conquer_last_game_type', 'DAMA');
+    if (homeGameSelectView) homeGameSelectView.style.display = 'none';
+    if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+    if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+    if (damaLobbySection) damaLobbySection.style.display = 'block';
+    refreshDamaRoomsList();
   });
 }
 
@@ -1639,6 +1773,50 @@ if (backFromConquerBtn) {
     playCardSound();
     if (conquerLobbySection) conquerLobbySection.style.display = 'none';
     if (homeGameSelectView) homeGameSelectView.style.display = 'flex';
+  });
+}
+
+if (backFromDamaBtn) {
+  backFromDamaBtn.addEventListener('click', () => {
+    playCardSound();
+    if (damaLobbySection) damaLobbySection.style.display = 'none';
+    if (homeGameSelectView) homeGameSelectView.style.display = 'flex';
+  });
+}
+
+if (createDamaRoomBtn) {
+  createDamaRoomBtn.addEventListener('click', () => {
+    if (!requireAuth('⚠️ ጨዋታ ለመፍጠር እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) return;
+    const dStakeInput = document.getElementById('damaStakeInput');
+    const stakeAmount = dStakeInput ? Math.floor(Number(dStakeInput.value) || 0) : 10;
+    if (stakeAmount < 5) {
+      showSortToast('⚠️ ዝቅተኛው የውርርድ መጠን 5 ብር ነው!');
+      if (dStakeInput) dStakeInput.focus();
+      return;
+    }
+    if (currentUserBalance < stakeAmount) {
+      showSortToast(`⚠️ በቂ balance የለዎትም! ያለዎት ሂሳብ ${currentUserBalance.toLocaleString()} ETB ሲሆን የውርርድ መጠኑ ${stakeAmount.toLocaleString()} ETB ነው።`);
+      openDepositModal();
+      return;
+    }
+    lastLobbyGameType = 'DAMA';
+    localStorage.setItem('conquer_last_game_type', 'DAMA');
+    const dModeEl = document.getElementById('damaModeSelect');
+    const damaMode = dModeEl ? dModeEl.value : 'egregna';
+    playCardSound();
+    socket.emit('create_dama_room', { userId, name: playerName || 'ተጫዋች', stakeAmount, damaMode });
+  });
+}
+
+if (playDamaBotBtn) {
+  playDamaBotBtn.addEventListener('click', () => {
+    lastLobbyGameType = 'DAMA';
+    localStorage.setItem('conquer_last_game_type', 'DAMA');
+    const dModeEl = document.getElementById('damaModeSelect');
+    const damaMode = dModeEl ? dModeEl.value : 'egregna';
+    playCardSound();
+    socket.emit('play_dama_bot', { userId, name: playerName || 'ተጫዋች', damaMode });
+    switchToGameView();
   });
 }
 
@@ -2373,6 +2551,7 @@ if (playBotBtn) {
 // Fetch Active Rooms
 async function refreshRoomsList() {
   refreshSekaRoomsList();
+  refreshDamaRoomsList();
   try {
     const res = await fetch('/api/rooms');
     const rooms = await res.json();
@@ -2476,6 +2655,7 @@ setInterval(() => {
 
 window.cancelCreatedRoom = function (roomId) {
   socket.emit('leave_seka_room', { roomId, userId });
+  socket.emit('leave_dama_room', { roomId, userId });
   socket.emit('leave_room', { roomId, userId });
   localStorage.removeItem('conquer_active_room_id');
   currentWaitingRoomId = null;
@@ -2483,18 +2663,81 @@ window.cancelCreatedRoom = function (roomId) {
   playCardSound();
   showSortToast('ጠረጴዛው ተሰርዟል፤ አዲስ ጨዋታ መፍጠር ይችላሉ');
   refreshSekaRoomsList();
+  refreshDamaRoomsList();
   refreshRoomsList();
 };
+
+async function refreshDamaRoomsList() {
+  try {
+    const res = await fetch('/api/dama/rooms');
+    const dRooms = await res.json();
+    const damaContainer = document.getElementById('damaRoomsListContainer');
+    if (!damaContainer) return;
+    if (!Array.isArray(dRooms) || dRooms.length === 0) {
+      damaContainer.innerHTML = `<p style="color: #64748b; font-size: 13px;">ክፍት ጨዋታ የለም።</p>`;
+      return;
+    }
+    damaContainer.innerHTML = dRooms.map(r => {
+      const isMyRoom = (r.creatorId && r.creatorId === userId) || (r.roomId === currentWaitingRoomId);
+      const expSec = r.expiresIn !== undefined ? r.expiresIn : 60;
+      const expAt = Date.now() + expSec * 1000;
+      const modeBadge = r.damaMode === 'tankegna'
+        ? '<span class="room-rule-badge">🛡️ ታንከኛ</span>'
+        : '<span class="room-rule-badge">🚶 እግረኛ</span>';
+      if (isMyRoom) {
+        return `
+          <div class="room-list-item" style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
+            <div>
+              <strong style="color: #065f46; font-size: 14px;">${r.creatorName}</strong>${modeBadge}
+              <div style="font-size: 12px; color: #475569; margin-top: 2px;">
+                ${r.stakeAmount} ETB • ${r.playersCount || 1}/2 ተጫዋች
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+              <span class="waiting-countdown-badge" data-expires-at="${expAt}" style="font-size: 12px; color: #059669; font-weight: 700; background: #ffffff; padding: 4px 10px; border-radius: 16px; border: 1px solid #a7f3d0;">⏳ ${expSec}s</span>
+              ${(r.playersCount || 1) <= 1 ? `<button type="button" style="width: auto; padding: 5px 10px; font-size: 12px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 10px; font-weight: 700; cursor: pointer;" onclick="cancelCreatedRoom('${r.roomId}')">❌ ሰርዝ</button>` : ''}
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <div class="room-list-item" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
+          <div>
+            <strong style="color: #0f172a; font-size: 14px;">${r.creatorName}</strong>${modeBadge}
+            <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
+              ${r.stakeAmount} ETB • ${r.playersCount || 1}/2 ተጫዋች
+              ${r.expiresIn !== undefined ? `• <span class="waiting-countdown-badge" data-expires-at="${expAt}" style="color: #059669; font-weight: 700;">⏳ ${expSec}s</span>` : ''}
+            </div>
+          </div>
+          <button class="btn-primary" style="width: auto; padding: 6px 14px; font-size: 12px;" onclick="joinDamaRoom('${r.roomId}')">ግባ</button>
+        </div>
+      `;
+    }).join('');
+  } catch (e) { }
+}
 
 if (!window.sekaRoomsAutoRefresh) {
   window.sekaRoomsAutoRefresh = setInterval(() => {
     const sSec = document.getElementById('sekaLobbySection');
+    const dSec = document.getElementById('damaLobbySection');
     const lView = document.getElementById('lobbyView');
-    if (lView && lView.style.display !== 'none' && sSec && sSec.style.display !== 'none') {
-      refreshSekaRoomsList();
+    if (lView && lView.style.display !== 'none') {
+      if (sSec && sSec.style.display !== 'none') refreshSekaRoomsList();
+      if (dSec && dSec.style.display !== 'none') refreshDamaRoomsList();
     }
   }, 2500);
 }
+
+window.joinDamaRoom = function (roomId) {
+  if (!requireAuth('⚠️ ጨዋታውን ለመቀላቀል እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) {
+    return;
+  }
+  currentRoomId = roomId;
+  selectedDamaSquare = null;
+  localStorage.setItem('conquer_active_room_id', roomId);
+  playCardSound();
+  socket.emit('join_dama_room', { roomId, userId, name: playerName || 'ተጫዋች' });
+};
 
 window.joinRoom = function (roomId) {
   if (!requireAuth('⚠️ ጨዋታውን ለመቀላቀል እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) {
@@ -2542,7 +2785,7 @@ function switchToGameView() {
   const discardBtn = document.getElementById('discardBtn');
   if (discardBtn) discardBtn.style.display = 'inline-block';
   lobbyView.style.display = 'none';
-  gameView.style.display = 'block';
+  gameView.style.display = 'flex';
 }
 
 function switchToLobbyView() {
@@ -2552,6 +2795,8 @@ function switchToLobbyView() {
   }
   document.documentElement.classList.remove('in-game');
   document.body.classList.remove('in-game');
+  const gameTableEl = document.querySelector('.game-table');
+  if (gameTableEl) gameTableEl.classList.remove('dama-active');
   hasPlayedDealingAnim = false;
   isDealingInProgress = false;
   previousHandLength = 0;
@@ -2585,11 +2830,21 @@ function switchToLobbyView() {
   if (homeGameSelectView) homeGameSelectView.style.display = 'none';
   if (lastLobbyGameType === 'CONQUER') {
     if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+    if (damaLobbySection) damaLobbySection.style.display = 'none';
     if (conquerLobbySection) conquerLobbySection.style.display = 'block';
+  } else if (lastLobbyGameType === 'DAMA') {
+    if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+    if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+    if (damaLobbySection) damaLobbySection.style.display = 'block';
   } else {
     if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+    if (damaLobbySection) damaLobbySection.style.display = 'none';
     if (sekaLobbySection) sekaLobbySection.style.display = 'block';
   }
+  const damaArea = document.getElementById('damaBoardArea');
+  if (damaArea) damaArea.style.display = 'none';
+  const centerFieldEl = document.querySelector('.center-field');
+  if (centerFieldEl) centerFieldEl.style.display = 'flex';
   cutJokerModal.style.display = 'none';
   if (waitingJokerModal) waitingJokerModal.style.display = 'none';
   closeWaitingForOpponentModal();
@@ -2598,6 +2853,7 @@ function switchToLobbyView() {
   if (winningHandDisplay) winningHandDisplay.style.display = 'none';
   refreshRoomsList();
   refreshSekaRoomsList();
+  refreshDamaRoomsList();
 }
 
 
@@ -5036,21 +5292,142 @@ function arrangeHandOptimal(hand, state) {
   return best ? best.arrangedCards : (hand || []);
 }
 
+function getDamaKorkiSVG(side, isKing) {
+  const imgSrc = side === 'W' ? 'images/korki-coca.png?v=1' : 'images/korki-pepsi.png?v=2';
+  const crown = isKing ? '<span class="dama-king-crown">👑</span>' : '';
+  return `<img src="${imgSrc}" class="korki-img" alt="" draggable="false">${crown}`;
+}
+
+function renderDamaBoard(state) {
+  const damaArea = document.getElementById('damaBoardArea');
+  const grid = document.getElementById('damaBoardGrid');
+  const efetaBtn = document.getElementById('damaEfetaBtn');
+  if (!damaArea || !grid || !state || !Array.isArray(state.board)) return;
+
+  const mySide = state.mySide || 'W';
+
+  const canUseEfeta = state.status === 'PLAYING' && !!state.isMyTurn;
+  if (!canUseEfeta) isDamaEfetaMode = false;
+  if (efetaBtn) {
+    efetaBtn.disabled = !canUseEfeta;
+    efetaBtn.classList.toggle('active', canUseEfeta && isDamaEfetaMode);
+  }
+
+  const lastFromKey = state.lastMove && state.lastMove.from ? `${state.lastMove.from.r},${state.lastMove.from.c}` : '';
+  const lastToKey = state.lastMove && state.lastMove.to ? `${state.lastMove.to.r},${state.lastMove.to.c}` : '';
+
+  const rowOrder = mySide === 'B' ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+  const colOrder = mySide === 'B' ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+
+  grid.innerHTML = '';
+  for (const r of rowOrder) {
+    for (const c of colOrder) {
+      const sq = document.createElement('div');
+      const isDark = (r + c) % 2 === 1;
+      const key = `${r},${c}`;
+      sq.className = `dama-square ${isDark ? 'dark' : 'light'}`;
+      if (key === lastFromKey || key === lastToKey) {
+        sq.classList.add('last-move');
+      }
+
+      const piece = state.board[r] && state.board[r][c];
+      if (!piece && isDark) {
+        sq.addEventListener('click', () => {
+          if (!state.isMyTurn || state.status !== 'PLAYING' || !selectedDamaSquare) return;
+          isDamaEfetaMode = false;
+          playCardSound();
+          const from = selectedDamaSquare;
+          selectedDamaSquare = null;
+          renderDamaBoard(state);
+          socket.emit('dama_move', {
+            roomId: currentRoomId,
+            userId,
+            fromR: from.r,
+            fromC: from.c,
+            toR: r,
+            toC: c
+          });
+        });
+      }
+
+      if (piece) {
+        const pEl = document.createElement('div');
+        pEl.className = `dama-piece ${piece.side === 'W' ? 'side-w' : 'side-b'}${piece.isKing ? ' is-king' : ''}`;
+        pEl.innerHTML = getDamaKorkiSVG(piece.side, piece.isKing);
+
+        const isMine = state.status === 'PLAYING' && state.isMyTurn && piece.side === mySide;
+        const isOppClickableForEfeta = state.status === 'PLAYING' && state.isMyTurn && isDamaEfetaMode && piece.side !== mySide;
+        if (isMine) {
+          pEl.classList.add('clickable');
+          if (selectedDamaSquare && selectedDamaSquare.r === r && selectedDamaSquare.c === c) {
+            pEl.classList.add('selected');
+          }
+          pEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            isDamaEfetaMode = false;
+            selectedDamaSquare = (selectedDamaSquare && selectedDamaSquare.r === r && selectedDamaSquare.c === c)
+              ? null
+              : { r, c };
+            playCardSound();
+            renderDamaBoard(state);
+          });
+        } else if (isOppClickableForEfeta) {
+          pEl.classList.add('clickable');
+          pEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            isDamaEfetaMode = false;
+            playCardSound();
+            renderDamaBoard(state);
+            socket.emit('dama_efeta', {
+              roomId: currentRoomId,
+              userId,
+              targetR: r,
+              targetC: c
+            });
+          });
+        }
+        sq.appendChild(pEl);
+      }
+
+      grid.appendChild(sq);
+    }
+  }
+}
+
 // Main Game Renderer
 function renderGame(state) {
   const isSeka = state.gameType === 'SEKA';
+  const isDama = state.gameType === 'DAMA';
   const isMyTurn = state.isMyTurn !== undefined ? state.isMyTurn : (state.currentTurnPlayerId === userId);
+  const gameTableEl = document.querySelector('.game-table');
+  if (gameTableEl) gameTableEl.classList.toggle('dama-active', isDama);
+  const damaArea = document.getElementById('damaBoardArea');
+  const centerFieldEl = document.querySelector('.center-field');
+  const handFanEl = document.getElementById('playerHandFanContainer');
+  const smartSortEl = document.getElementById('smartSortBtn');
+  if (damaArea) damaArea.style.display = isDama ? 'flex' : 'none';
+  if (centerFieldEl) centerFieldEl.style.display = isDama ? 'none' : 'flex';
+  if (handFanEl) handFanEl.style.display = isDama ? 'none' : 'block';
+  if (smartSortEl) smartSortEl.style.display = isDama ? 'none' : 'inline-block';
   const gameModeBadge = document.getElementById('gameModeBadge');
   if (gameModeBadge) {
-    gameModeBadge.textContent = '';
+    if (isDama) {
+      gameModeBadge.textContent = state.damaMode === 'tankegna' ? '🛡️ ታንከኛ' : '🚶 እግረኛ';
+      gameModeBadge.style.display = 'inline-flex';
+    } else {
+      gameModeBadge.textContent = '';
+      gameModeBadge.style.display = 'none';
+    }
   }
 
   tableIdDisplay.textContent = '';
   if (potDisplay) {
     const potVal = Number(state.pot) || 0;
     const ruleTags = [];
-    if (state.jokerDouble) ruleTags.push('🃏 ጆከር ለመሬት');
-    if (state.dubeDouble) ruleTags.push('👑 ዱቤ');
+    if (!isDama) {
+      if (state.jokerDouble) ruleTags.push('🃏 ጆከር ለመሬት');
+      if (state.dubeDouble) ruleTags.push('👑 ዱቤ');
+    }
     const ruleSuffix = ruleTags.length > 0 ? ` • ${ruleTags.join(' • ')}` : '';
     if (potVal > 0 || ruleTags.length > 0) {
       potDisplay.textContent = potVal > 0
@@ -5079,7 +5456,7 @@ function renderGame(state) {
   updateTurnDisplay(state);
 
   // Rule 2: Blind Cut Joker modal for Joiner; Waiting modal for Creator (Conquer only)
-  if (state.status === 'CUTTING_JOKER' && !isSeka) {
+  if (state.status === 'CUTTING_JOKER' && !isSeka && !isDama) {
     if (state.joiner && state.joiner.id === userId) {
       cutJokerModal.style.display = 'flex';
       if (waitingJokerModal) waitingJokerModal.style.display = 'none';
@@ -5094,7 +5471,7 @@ function renderGame(state) {
 
   // Joker Info Bar (Conquer only)
   if (jokerInfoBar) {
-    if (!isSeka && state.jokerRank && state.jokerSuits && state.status === 'PLAYING') {
+    if (!isSeka && !isDama && state.jokerRank && state.jokerSuits && state.status === 'PLAYING') {
       jokerInfoBar.style.display = 'flex';
       jokerInfoText.innerHTML = `${state.jokerRank}${state.jokerSuits[0]} & ${state.jokerRank}${state.jokerSuits[1]} ⭐`;
     } else {
@@ -5103,9 +5480,11 @@ function renderGame(state) {
   }
 
   // Opponent display (supports 2, 3, or 4 players)
-  let oppCount = state.opponentCardCount !== undefined
-    ? state.opponentCardCount
-    : (state.opponentHandCount !== undefined ? state.opponentHandCount : 10);
+  let oppCount = isDama
+    ? (state.counts ? (state.counts[state.mySide === 'W' ? 'B' : 'W'] ?? 12) : 12)
+    : (state.opponentCardCount !== undefined
+      ? state.opponentCardCount
+      : (state.opponentHandCount !== undefined ? state.opponentHandCount : 10));
   if (state.opponents && state.opponents.length > 1) {
     opponentNameDisplay.innerHTML = state.opponents.map(o => {
       const isTurn = !o.eliminated && state.status === 'PLAYING' && state.currentTurnPlayerId === o.id;
@@ -5122,6 +5501,8 @@ function renderGame(state) {
     opponentNameDisplay.textContent = oppName;
   }
   opponentCardCount.textContent = oppCount;
+  const oppUnitEl = document.getElementById('opponentUnitLabel');
+  if (oppUnitEl) oppUnitEl.textContent = isDama ? 'ጠጠር' : 'ካርታ';
   const isInitialDeal = !hasPlayedDealingAnim && state.status === 'PLAYING';
   const isFinished = state.status === 'FINISHED';
   if (!isSeka) {
@@ -5201,7 +5582,17 @@ function renderGame(state) {
   drawDeckBtn.disabled = !isMyTurn || state.turnState !== 'AWAITING_DRAW';
 
   // Rule 8: Poke Status & Timer (Conquer only)
-  if (isSeka) {
+  if (isDama) {
+    pokeTimerBanner.style.display = 'none';
+    if (pokeBtn) pokeBtn.style.display = 'none';
+    if (weredBtn) weredBtn.style.display = 'none';
+    if (gebiBtn) gebiBtn.style.display = 'none';
+    if (jokerTekaBtn) jokerTekaBtn.style.display = 'none';
+    const dBtn = document.getElementById('discardBtn');
+    if (dBtn) dBtn.style.display = 'none';
+    const sWinBtn = document.getElementById('sekaWinBtn');
+    if (sWinBtn) sWinBtn.style.display = 'none';
+  } else if (isSeka) {
     pokeTimerBanner.style.display = 'none';
     if (pokeBtn) pokeBtn.style.display = 'none';
     if (weredBtn) weredBtn.style.display = 'none';
@@ -5235,14 +5626,18 @@ function renderGame(state) {
     groundEligibilityBadge.style.display = 'none';
   }
 
-  // Preserve the player's manual card arrangement across state updates
-  if (state.status === 'PLAYING' && state.myHand) {
-    state.myHand = syncHandPreservingOrder(state.myHand);
-    currentGameState.myHand = state.myHand;
-  }
+  if (isDama) {
+    renderDamaBoard(state);
+  } else {
+    // Preserve the player's manual card arrangement across state updates
+    if (state.status === 'PLAYING' && state.myHand) {
+      state.myHand = syncHandPreservingOrder(state.myHand);
+      currentGameState.myHand = state.myHand;
+    }
 
-  // Render player cards
-  renderPlayerHand(state.myHand);
+    // Render player cards
+    renderPlayerHand(state.myHand);
+  }
 
   // Render logs
   if (gameLogsContainer && state.logs && state.logs.length > 0) {
@@ -5251,7 +5646,7 @@ function renderGame(state) {
 
   // Render Table Melds (Conquer only)
   if (tableMeldsArea) {
-    if (isSeka) {
+    if (isSeka || isDama) {
       tableMeldsArea.style.display = 'none';
     } else {
       renderTableMelds(state);
@@ -5322,9 +5717,15 @@ function renderGame(state) {
         turnIndicator.textContent = `🃏 ሞንቴ (MONTE)! ካርታው ለ2ኛ ጊዜ ስላለቀ ጨዋታው አልቋል (5% ተቀንሶ 95% ተመልሷል)`;
         turnIndicator.style.color = '#fbbf24';
       } else if (state.winReason === 'TIMEOUT_FORFEIT') {
-        turnIndicator.textContent = iWon
-          ? `🏆 አሸንፈሃል! +${netWinVal.toLocaleString()} ETB (ተጋጣሚ 60s አልጣለም)`
-          : `❌ በ 60 ሰከንድ ውስጥ ካርታ ስላልጣልክ ተሸንፈሃል! (አሸናፊ፦ ${winnerName})`;
+        if (isDama) {
+          turnIndicator.textContent = iWon
+            ? (potVal > 0 ? `🏆 አሸንፈሃል! +${netWinVal.toLocaleString()} ETB (ተጋጣሚ 60s ጠጠር አላንቀሳቀሰም)` : `🏆 አሸንፈሃል! (ተጋጣሚ በ60s ጠጠር አላንቀሳቀሰም)`)
+            : `❌ በ 60 ሰከንድ ውስጥ ጠጠር ስላላንቀሳቀስክ ተሸንፈሃል! (አሸናፊ፦ ${winnerName})`;
+        } else {
+          turnIndicator.textContent = iWon
+            ? `🏆 አሸንፈሃል! +${netWinVal.toLocaleString()} ETB (ተጋጣሚ 60s አልጣለም)`
+            : `❌ በ 60 ሰከንድ ውስጥ ካርታ ስላልጣልክ ተሸንፈሃል! (አሸናፊ፦ ${winnerName})`;
+        }
         turnIndicator.style.color = iWon ? '#4ade80' : '#ef4444';
       } else if (state.winReason === 'ABANDON_FORFEIT') {
         turnIndicator.textContent = iWon
@@ -5337,7 +5738,8 @@ function renderGame(state) {
           : `🔥 DOUBLE 2× (ጆከር ለመሬት)! ተሸንፈሃል — አሸናፊ፦ ${winnerName}`;
         turnIndicator.style.color = iWon ? '#fbbf24' : '#ef4444';
       } else {
-        turnIndicator.textContent = iWon ? `🏆 አሸንፈሃል! +${netWinVal.toLocaleString()} ETB` : `❌ ተሸንፈሃል! አሸናፊ፦ ${winnerName}`;
+        const prizeSuffix = (isDama && potVal <= 0) ? '' : ` +${netWinVal.toLocaleString()} ETB`;
+        turnIndicator.textContent = iWon ? `🏆 አሸንፈሃል!${prizeSuffix}` : `❌ ተሸንፈሃል! አሸናፊ፦ ${winnerName}`;
         turnIndicator.style.color = iWon ? '#4ade80' : '#ef4444';
       }
     }
@@ -5355,7 +5757,14 @@ function renderGame(state) {
 
     const isTimeoutForfeit = state.winReason === 'TIMEOUT_FORFEIT' || state.winReason === 'ABANDON_FORFEIT';
 
-    if (isTimeoutForfeit) {
+    if (isDama) {
+      renderDamaBoard(state);
+      if (playerCardsContainer) playerCardsContainer.innerHTML = '';
+      if (opponentCardsContainer) {
+        opponentCardsContainer.innerHTML = '';
+        opponentCardsContainer.style.display = 'none';
+      }
+    } else if (isTimeoutForfeit) {
       // In timeout/abandon forfeit, NO cards are revealed (forfeited cards stay hidden face-down)
       if (opponentCardsContainer) {
         renderOpponentCards(oppCount);
