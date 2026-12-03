@@ -1831,8 +1831,8 @@ if (createDamaRoomBtn) {
     if (!requireAuth('⚠️ ጨዋታ ለመፍጠር እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) return;
     const dStakeInput = document.getElementById('damaStakeInput');
     const stakeAmount = dStakeInput ? Math.floor(Number(dStakeInput.value) || 0) : 10;
-    if (stakeAmount < 5) {
-      showSortToast('⚠️ ዝቅተኛው የውርርድ መጠን 5 ብር ነው!');
+    if (stakeAmount < 10) {
+      showSortToast('⚠️ ዝቅተኛው የውርርድ መጠን 10 ብር ነው!');
       if (dStakeInput) dStakeInput.focus();
       return;
     }
@@ -1909,8 +1909,8 @@ if (createSekaRoomBtn) {
       return;
     }
     const stakeAmount = getSekaStakeAmount();
-    if (stakeAmount < 5) {
-      showSortToast('⚠️ ዝቅተኛው የውርርድ መጠን 5 ብር ነው!');
+    if (stakeAmount < 10) {
+      showSortToast('⚠️ ዝቅተኛው የውርርድ መጠን 10 ብር ነው!');
       const inputEl = document.getElementById('sekaStakeInput');
       if (inputEl) inputEl.focus();
       return;
@@ -2550,8 +2550,8 @@ if (createRoomBtn) {
       return;
     }
     const stakeAmount = getConquerStakeAmount();
-    if (stakeAmount < 5) {
-      showSortToast('⚠️ ዝቅተኛው የውርርድ መጠን 5 ብር ነው!');
+    if (stakeAmount < 10) {
+      showSortToast('⚠️ ዝቅተኛው የውርርድ መጠን 10 ብር ነው!');
       const inputEl = document.getElementById('stakeInput');
       if (inputEl) inputEl.focus();
       return;

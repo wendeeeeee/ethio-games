@@ -97,9 +97,17 @@ app.get('/api/config/supabase', (req, res) => {
   res.json({ url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY });
 });
 
-// REST API for Wallet
-app.get('/api/wallet/:userId', (req, res) => {
-  const wallet = walletManager.getWallet(req.params.userId);
+// REST API for Wallet (read-only; never auto-creates unregistered users)
+app.get('/api/wallet/:userId', async (req, res) => {
+  const uid = req.params.userId;
+  const wallet = (await walletManager.findRegisteredUser(uid)) || walletManager.peekWallet(uid) || {
+    id: uid,
+    name: '',
+    phone: '',
+    balance: 0,
+    locked: 0,
+    transactions: []
+  };
   res.json(wallet);
 });
 
@@ -434,7 +442,7 @@ app.get('/api/admin/live-players', (req, res) => {
     if (!sock || !sock.connected) return;
     if (onlineUsersMap.has(pInfo.userId)) return;
 
-    const w = walletManager.getWallet(pInfo.userId);
+    const w = walletManager.peekWallet(pInfo.userId);
     const displayName = (w && w.name) || pInfo.name || '';
     const phone = (w && w.phone) || pInfo.phone || '';
     const isRegistered = !!(w && (w.phone || w.name));
@@ -966,8 +974,8 @@ io.on('connection', (socket) => {
     const hasDubeDouble = !!dubeDouble;
     const isDoubleRoom = hasJokerDouble || hasDubeDouble;
     const requiredBalance = isDoubleRoom ? stake * 2 : stake;
-    if (stake < 5) {
-      return socket.emit('error_msg', '⚠️ ዝቅተኛው የውርርድ መጠን 5 ብር ነው!');
+    if (stake < 10) {
+      return socket.emit('error_msg', '⚠️ ዝቅተኛው የውርርድ መጠን 10 ብር ነው!');
     }
     const userWallet = await walletManager.getWalletAsync(userId);
     if (!userWallet || userWallet.balance < requiredBalance) {
@@ -1389,8 +1397,8 @@ io.on('connection', (socket) => {
     const stake = Math.floor(Number(stakeAmount) || 0);
     const hasJokerDouble = !!jokerDouble;
     const requiredBalance = hasJokerDouble ? stake * 2 : stake;
-    if (stake < 5) {
-      return socket.emit('error_msg', '⚠️ ዝቅተኛው የውርርድ መጠን 5 ብር ነው!');
+    if (stake < 10) {
+      return socket.emit('error_msg', '⚠️ ዝቅተኛው የውርርድ መጠን 10 ብር ነው!');
     }
     const userWallet = await walletManager.getWalletAsync(userId);
     if (!userWallet || userWallet.balance < requiredBalance) {
@@ -1582,8 +1590,8 @@ io.on('connection', (socket) => {
     await walletManager.ensureLoaded();
     const stake = Math.floor(Number(stakeAmount) || 0);
     const mode = damaMode === 'tankegna' ? 'tankegna' : 'egregna';
-    if (stake < 5) {
-      return socket.emit('error_msg', '⚠️ ዝቅተኛው የውርርድ መጠን 5 ብር ነው!');
+    if (stake < 10) {
+      return socket.emit('error_msg', '⚠️ ዝቅተኛው የውርርድ መጠን 10 ብር ነው!');
     }
     const userWallet = await walletManager.getWalletAsync(userId);
     if (!userWallet || userWallet.balance < stake) {

@@ -477,6 +477,12 @@ class WalletManager {
     return newWallet;
   }
 
+  // Read-only cache lookup (never creates a wallet or writes to Supabase)
+  peekWallet(userId) {
+    if (!userId) return null;
+    return this.wallets.get(userId) || null;
+  }
+
   // Synchronous fallback (uses cache; for compatibility with existing code)
   getWallet(userId, name = '', phone = '') {
     // Never persist bots to the database
@@ -504,8 +510,10 @@ class WalletManager {
         locked: 0,
         transactions: []
       });
-      // Fire-and-forget: sync to Supabase
-      this._syncUserToDb(userId, resolvedName, phone);
+      // Fire-and-forget: sync to Supabase ONLY if registered (has real name or phone)
+      if (resolvedName || phone) {
+        this._syncUserToDb(userId, resolvedName, phone);
+      }
     } else {
       const wallet = this.wallets.get(userId);
       if (name && !this._isGenericName(name)) wallet.name = name;
@@ -541,14 +549,17 @@ class WalletManager {
           }).eq('id', userId);
         }
       } else {
-        // Create new user
-        await supabase.from('users').insert({
-          id: userId,
-          name: (name && !this._isGenericName(name)) ? name : '',
-          phone: phone || '',
-          balance: 0,
-          locked: 0
-        });
+        // Never auto-insert unauthenticated guest users (must have real name or phone)
+        const resolvedName = (name && !this._isGenericName(name)) ? name : '';
+        if (resolvedName || phone) {
+          await supabase.from('users').insert({
+            id: userId,
+            name: resolvedName,
+            phone: phone || '',
+            balance: 0,
+            locked: 0
+          });
+        }
       }
     } catch (err) {
       console.error('[WalletManager] Supabase sync error:', err.message);
