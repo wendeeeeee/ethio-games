@@ -5846,6 +5846,11 @@ function renderGame(state) {
       if (state.winReason === 'MONTE' || state.winner === 'MONTE') {
         turnIndicator.textContent = `🃏 ሞንቴ (MONTE)! ካርታው ለ2ኛ ጊዜ ስላለቀ ጨዋታው አልቋል (5% ተቀንሶ 95% ተመልሷል)`;
         turnIndicator.style.color = '#fbbf24';
+      } else if (state.winReason === 'DRAW' || state.winner === 'DRAW') {
+        turnIndicator.textContent = (isDama && potVal <= 0)
+          ? `🤝 አቻ (DRAW)! ጨዋታው ስለማያልቅ በአቻ ተጠናቋል`
+          : `🤝 አቻ (DRAW)! ጨዋታው ስለማያልቅ በአቻ ተጠናቋል (5% ተቀንሶ 95% ተመልሷል)`;
+        turnIndicator.style.color = '#fbbf24';
       } else if (state.winReason === 'TIMEOUT_FORFEIT') {
         if (isDama) {
           turnIndicator.textContent = iWon

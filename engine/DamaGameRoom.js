@@ -34,6 +34,9 @@ class DamaGameRoom {
     this.winner = null;
     this.winReason = null;
     this.forfeitedPlayer = null;
+    this.noProgressMoves = 0;
+    this.kingVsKingMoves = 0;
+    this.positionHistory = {};
     this.logs = [];
 
     this.turnTimer = null;
@@ -58,6 +61,33 @@ class DamaGameRoom {
       }
       this.leaveTimeouts = {};
     }
+  }
+
+  getBoardSignature(turnSide = 'W') {
+    const rows = this.board.map(row =>
+      row.map(c => (!c ? '.' : (c.side === 'W' ? (c.isKing ? 'W' : 'w') : (c.isKing ? 'B' : 'b')))).join('')
+    ).join('/');
+    return `${rows}|${turnSide || 'W'}`;
+  }
+
+  triggerDraw(reasonLog = 'ጨዋታው ስለማያልቅ በአቻ ተጠናቋል') {
+    this.status = 'FINISHED';
+    this.winner = 'DRAW';
+    this.winReason = 'DRAW';
+    this.mustContinueFrom = null;
+    this.pendingHuff = null;
+    this.clearAllTimers();
+
+    let drawPayout = null;
+    if (!this.isFreeBot && this.stakeAmount > 0) {
+      drawPayout = walletManager.settleMonte(this.roomId, 0.05);
+    }
+    this.log(
+      drawPayout
+        ? `🤝 አቻ (DRAW)! ${reasonLog} — 5% (${drawPayout.feePerPlayer} ETB) ተቀንሶ ${drawPayout.refundPerPlayer} ETB ለእያንዳንዱ ተመልሷል።`
+        : `🤝 አቻ (DRAW)! ${reasonLog}።`
+    );
+    return drawPayout;
   }
 
   log(message) {
@@ -85,13 +115,14 @@ class DamaGameRoom {
       this.turnDeadline = null;
       return;
     }
-    this.turnDeadline = Date.now() + 60 * 1000;
+    const durationMs = this.mustContinueFrom ? 10 * 1000 : 60 * 1000;
+    this.turnDeadline = Date.now() + durationMs;
     const cb = onTimeout || this.onTurnTimeoutCallback;
     this.turnTimer = setTimeout(() => {
       if (this.status === 'PLAYING') {
         this.handleTurnTimeout(cb);
       }
-    }, 60 * 1000);
+    }, durationMs);
   }
 
   checkTurnTimeout() {
@@ -103,6 +134,29 @@ class DamaGameRoom {
 
   handleTurnTimeout(onTimeout) {
     if (this.status !== 'PLAYING') return;
+
+    // If the player already ate 1 piece and had 10s to take a 2nd capture, pass the turn (do NOT forfeit!)
+    if (this.mustContinueFrom) {
+      const timedOutId = this.currentTurnPlayerId;
+      const side = this.getPlayerSide(timedOutId);
+      const opp = this.getOpponent(timedOutId);
+      const contPos = { r: this.mustContinueFrom.r, c: this.mustContinueFrom.c };
+      this.mustContinueFrom = null;
+      if (opp) {
+        this.currentTurnPlayerId = opp.id;
+        if (side && this.board[contPos.r] && this.board[contPos.r][contPos.c]) {
+          this.pendingHuff = {
+            offenderSide: side,
+            byPlayerId: opp.id,
+            pieces: [contPos]
+          };
+        }
+      }
+      this.resetTurnTimer(onTimeout);
+      if (onTimeout) onTimeout(this, null, null, false);
+      return;
+    }
+
     const timedOutId = this.currentTurnPlayerId;
     const timedOutPlayer = this.players.find(p => p.id === timedOutId) || { id: timedOutId, name: 'Player' };
     const winner = this.getOpponent(timedOutId);
@@ -301,6 +355,39 @@ class DamaGameRoom {
         }
       }
       this.mustContinueFrom = null;
+
+      // Endless / Stalemate Draw detection (5% fee, 95% refund)
+      const hadProgress = !!(res.isCapture || res.promoted);
+      if (hadProgress) {
+        this.noProgressMoves = 0;
+        this.kingVsKingMoves = 0;
+        this.positionHistory = {};
+      } else {
+        this.noProgressMoves += 1;
+        const cNow = countPieces(this.board);
+        if (cNow.W === 1 && cNow.B === 1 && cNow.WKings === 1 && cNow.BKings === 1) {
+          this.kingVsKingMoves += 1;
+        } else {
+          this.kingVsKingMoves = 0;
+        }
+      }
+
+      const nextSide = this.getPlayerSide(this.currentTurnPlayerId) || opp?.side || 'W';
+      const sig = this.getBoardSignature(nextSide);
+      this.positionHistory[sig] = (this.positionHistory[sig] || 0) + 1;
+
+      if (this.positionHistory[sig] >= 3) {
+        const payout = this.triggerDraw('ተመሳሳይ አቀማመጥ 3 ጊዜ ስለተደጋገመ');
+        return { success: true, isWin: false, isDraw: true, huffedPiece: null, promoted: res.promoted, turnFinished: true, payout };
+      }
+      if (this.kingVsKingMoves >= 6) {
+        const payout = this.triggerDraw('1 ንጉሥ ከ 1 ንጉሥ ጋር ማሸነፍ ስለማይቻል');
+        return { success: true, isWin: false, isDraw: true, huffedPiece: null, promoted: res.promoted, turnFinished: true, payout };
+      }
+      if (this.noProgressMoves >= 30) {
+        const payout = this.triggerDraw('ለ 30 ተከታታይ ዙሮች መብላት/ንጉሥ ስላልተደረገ');
+        return { success: true, isWin: false, isDraw: true, huffedPiece: null, promoted: res.promoted, turnFinished: true, payout };
+      }
     }
 
     this.resetTurnTimer();
@@ -343,6 +430,9 @@ class DamaGameRoom {
 
     const removed = { ...targetPiece, r, c };
     this.board[r][c] = null;
+    this.noProgressMoves = 0;
+    this.kingVsKingMoves = 0;
+    this.positionHistory = {};
     const playerName = (this.players.find(p => p.id === playerId) || {}).name || 'Player';
     this.log(`🖐️ ${playerName} እፈታ ብሎ ጠጠር አነሳ!`);
 
@@ -400,7 +490,7 @@ class DamaGameRoom {
       winner: this.winner,
       winReason: this.winReason,
       turnDeadline: this.turnDeadline,
-      turnSecondsLeft: this.turnDeadline ? Math.max(0, Math.round((this.turnDeadline - Date.now()) / 1000)) : 60,
+      turnSecondsLeft: this.turnDeadline ? Math.max(0, Math.round((this.turnDeadline - Date.now()) / 1000)) : (this.mustContinueFrom ? 10 : 60),
       temporarilyLeft: this.temporarilyLeft || {},
       forfeitedPlayer: this.forfeitedPlayer,
       logs: this.logs.slice(0, 10)

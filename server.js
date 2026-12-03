@@ -405,12 +405,63 @@ app.get('/api/admin/live-players', (req, res) => {
   const playingRooms = data.playingRooms || [];
   const botGamesCount = playingRooms.filter(r => r.isBot).length;
   const realGamesCount = playingRooms.length - botGamesCount;
+
+  // Build deduplicated list of currently connected online users with their names & live activity
+  const onlineUsersMap = new Map();
+  const userRoomActivity = new Map();
+  const trackMapActivity = (roomMap, gameLabel) => {
+    roomMap.forEach((r) => {
+      if (!r) return;
+      const isPlaying = r.status === 'PLAYING' || r.status === 'CUTTING_JOKER';
+      const isWaiting = r.status === 'WAITING';
+      if (!isPlaying && !isWaiting) return;
+      (r.players || []).forEach((p) => {
+        if (!p || !p.id || p.isBot || String(p.id).startsWith('bot_')) return;
+        userRoomActivity.set(p.id, {
+          activity: isPlaying ? `🎮 በጨዋታ ላይ (${gameLabel})` : `⏳ ተጋጣሚ እየጠበቀ (${gameLabel})`,
+          priority: isPlaying ? 3 : 2
+        });
+      });
+    });
+  };
+  trackMapActivity(rooms, 'ኮንከር');
+  trackMapActivity(sekaRooms, 'ሴካ');
+  trackMapActivity(damaRooms, 'ዳማ');
+
+  socketPlayerMap.forEach((pInfo, sId) => {
+    if (!pInfo || !pInfo.userId) return;
+    const sock = io.sockets.sockets.get(sId);
+    if (!sock || !sock.connected) return;
+    if (onlineUsersMap.has(pInfo.userId)) return;
+
+    const w = walletManager.getWallet(pInfo.userId);
+    const displayName = (w && w.name) || pInfo.name || '';
+    const phone = (w && w.phone) || pInfo.phone || '';
+    const isRegistered = !!(w && (w.phone || w.name));
+    const act = userRoomActivity.get(pInfo.userId) || { activity: '🟢 ሎቢ ላይ', priority: 1 };
+    onlineUsersMap.set(pInfo.userId, {
+      userId: pInfo.userId,
+      name: displayName || 'እንግዳ (ያልተመዘገበ)',
+      phone,
+      isRegistered,
+      activity: act.activity,
+      priority: act.priority
+    });
+  });
+
+  const onlineUsers = Array.from(onlineUsersMap.values()).sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    if (a.isRegistered !== b.isRegistered) return a.isRegistered ? -1 : 1;
+    return String(a.name).localeCompare(String(b.name));
+  });
+
   res.json({
     success: true,
     onlineCount: data.onlineCount,
     playingCount: data.playingCount,
     botGamesCount,
     realGamesCount,
+    onlineUsers,
     playingRooms,
     waitingRooms
   });
@@ -751,7 +802,7 @@ function recordRecentWinner(room, gameType) {
   if (!room || room.status !== 'FINISHED' || room._winnerRecorded) return;
   room._winnerRecorded = true;
   const winnerId = (room.winner && typeof room.winner === 'object') ? room.winner.id : room.winner;
-  if (!winnerId || winnerId === 'MONTE') return;
+  if (!winnerId || winnerId === 'MONTE' || winnerId === 'DRAW') return;
   const players = room.players || [room.creator, room.joiner].filter(Boolean);
   const wObj = players.find(p => p && p.id === winnerId);
   const winnerName = (room.winner && typeof room.winner === 'object' && room.winner.name)
@@ -882,8 +933,14 @@ io.on('connection', (socket) => {
 
   // Join Lobby / Check Registered Player (never auto-creates unauthenticated users)
   socket.on('register_user', async ({ userId, name, phone }) => {
-    socketPlayerMap.set(socket.id, { userId, name, phone });
+    const prev = socketPlayerMap.get(socket.id) || {};
     const wallet = await walletManager.findRegisteredUser(userId, phone);
+    socketPlayerMap.set(socket.id, {
+      ...prev,
+      userId,
+      name: (wallet && wallet.name) || name || prev.name || '',
+      phone: (wallet && wallet.phone) || phone || prev.phone || ''
+    });
     if (wallet) {
       socket.emit('wallet_update', wallet);
     } else {
@@ -2112,6 +2169,8 @@ function attachDamaRoomCallbacks(room) {
         loserName: loser ? loser.name : 'Player',
         message: `⏰ ${loser ? loser.name : 'ተጫዋች'} በ1 ደቂቃ ውስጥ ጠጠር ስላላንቀሳቀሰ ተሸንፏል! ${winner ? winner.name : 'ተጋጣሚ'} አሸነፈ!`
       });
+    } else if (r.status === 'PLAYING' && r.currentTurnPlayerId && r.currentTurnPlayerId.startsWith('bot_')) {
+      handleDamaBotTurn(r);
     }
   };
   room.onLeaveTimeoutCallback = (r, winner, loser, gameFinished = true) => {
