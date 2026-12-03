@@ -36,6 +36,7 @@ class DamaGameRoom {
     this.forfeitedPlayer = null;
     this.noProgressMoves = 0;
     this.kingVsKingMoves = 0;
+    this.moveCount = 0;
     this.positionHistory = {};
     this.logs = [];
 
@@ -159,6 +160,20 @@ class DamaGameRoom {
 
     const timedOutId = this.currentTurnPlayerId;
     const timedOutPlayer = this.players.find(p => p.id === timedOutId) || { id: timedOutId, name: 'Player' };
+
+    if (this.moveCount === 0) {
+      this.status = 'EXPIRED';
+      this.winner = null;
+      this.winReason = 'NO_MOVES_TIMEOUT';
+      this.clearAllTimers();
+      if (!this.isFreeBot && this.stakeAmount > 0) {
+        walletManager.refundEscrow(this.roomId);
+      }
+      this.log(`⏳ ጨዋታው ሳይጀመር 60 ሰከንድ ስላለፈ ተሰርዞ ብሩ ተመልሷል።`);
+      if (onTimeout) onTimeout(this, null, timedOutPlayer, true);
+      return;
+    }
+
     const winner = this.getOpponent(timedOutId);
 
     this.status = 'FINISHED';
@@ -207,6 +222,18 @@ class DamaGameRoom {
         delete this.leaveTimeouts[userId];
         delete this.temporarilyLeft[userId];
         const leaver = this.players.find(p => p.id === userId) || { id: userId, name: 'Player' };
+        if (this.moveCount === 0) {
+          this.status = 'EXPIRED';
+          this.winner = null;
+          this.winReason = 'NO_MOVES_ABANDON';
+          this.clearAllTimers();
+          if (!this.isFreeBot && this.stakeAmount > 0) {
+            walletManager.refundEscrow(this.roomId);
+          }
+          this.log(`ℹ️ ጨዋታው ሳይጀመር ${leaver.name} ስለወጣ ብሩ ተመልሷል።`);
+          if (cb) cb(this, null, leaver, true);
+          return;
+        }
         const winner = this.getOpponent(userId);
         this.status = 'FINISHED';
         this.winner = winner;
@@ -298,6 +325,7 @@ class DamaGameRoom {
     }
 
     this.board = res.board;
+    this.moveCount += 1;
     this.mustContinueFrom = res.mustContinueFrom;
     this.pendingHuff = null;
     this.lastMove = {
@@ -432,6 +460,7 @@ class DamaGameRoom {
     this.board[r][c] = null;
     this.noProgressMoves = 0;
     this.kingVsKingMoves = 0;
+    this.moveCount = 0;
     this.positionHistory = {};
     const playerName = (this.players.find(p => p.id === playerId) || {}).name || 'Player';
     this.log(`🖐️ ${playerName} እፈታ ብሎ ጠጠር አነሳ!`);

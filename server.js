@@ -935,6 +935,93 @@ app.get('/api/online-players', (req, res) => {
   res.json(getOnlinePlayersData());
 });
 
+function generateUniqueRoomId(prefix, roomMap) {
+  for (let i = 0; i < 30; i++) {
+    const id = `${prefix}_${Math.floor(1000 + Math.random() * 9000)}`;
+    if (!roomMap.has(id) && !walletManager.escrows.has(id)) return id;
+  }
+  return `${prefix}_${Date.now().toString().slice(-6)}`;
+}
+
+function findLiveSocketForUser(userId) {
+  if (!userId) return null;
+  for (const [sId, pInfo] of socketPlayerMap.entries()) {
+    if (pInfo && pInfo.userId === userId) {
+      const s = io.sockets.sockets.get(sId);
+      if (s && s.connected) return s;
+    }
+  }
+  return null;
+}
+
+function ensureWaitingRoomParticipantsAlive(room, roomMap) {
+  if (!room || room.status !== 'WAITING') return false;
+  if (room._creatorDisconnected) {
+    if (room.expireTimeout) clearTimeout(room.expireTimeout);
+    room.clearAllTimers();
+    room.status = 'EXPIRED';
+    walletManager.refundEscrow(room.roomId);
+    roomMap.delete(room.roomId);
+    io.emit('rooms_updated');
+    return false;
+  }
+  for (const p of (room.players || [])) {
+    if (!p || p.isBot) continue;
+    let sock = p.socketId ? io.sockets.sockets.get(p.socketId) : null;
+    if (!sock || !sock.connected) {
+      const liveSock = findLiveSocketForUser(p.id);
+      if (liveSock) {
+        p.socketId = liveSock.id;
+        if (room.creator && room.creator.id === p.id) room.creator.socketId = liveSock.id;
+        if (room.joiner && room.joiner.id === p.id) room.joiner.socketId = liveSock.id;
+        liveSock.join(room.roomId);
+        sock = liveSock;
+      }
+    }
+    if (!sock || !sock.connected) {
+      if (room.expireTimeout) clearTimeout(room.expireTimeout);
+      room.clearAllTimers();
+      room.status = 'EXPIRED';
+      walletManager.refundEscrow(room.roomId);
+      roomMap.delete(room.roomId);
+      io.emit('rooms_updated');
+      return false;
+    }
+  }
+  return true;
+}
+
+function rebindUserSocketsInRooms(userId, socket) {
+  if (!userId || !socket) return;
+  const syncMap = (roomMap, gameType, stateEvent) => {
+    roomMap.forEach((room, rId) => {
+      if (!room || room.status === 'FINISHED' || room.status === 'EXPIRED') return;
+      const p = room.players && room.players.find(pl => pl && pl.id === userId);
+      const isParticipant = !!p || (room.creator && room.creator.id === userId) || (room.joiner && room.joiner.id === userId);
+      if (!isParticipant) return;
+      if (p) p.socketId = socket.id;
+      if (room.creator && room.creator.id === userId) {
+        room.creator.socketId = socket.id;
+        room._creatorDisconnected = false;
+      }
+      if (room.joiner && room.joiner.id === userId) room.joiner.socketId = socket.id;
+      socket.join(rId);
+      if (room.status === 'PLAYING' || room.status === 'CUTTING_JOKER') {
+        if (room._cuttingLeaveTimeouts && room._cuttingLeaveTimeouts[userId]) {
+          clearTimeout(room._cuttingLeaveTimeouts[userId]);
+          delete room._cuttingLeaveTimeouts[userId];
+        }
+        if (typeof room.playerReturn === 'function') room.playerReturn(userId);
+        const statePayload = gameType === 'CONQUER' ? room.getClientState(userId) : room.getPublicState(userId);
+        socket.emit(stateEvent, statePayload);
+      }
+    });
+  };
+  syncMap(rooms, 'CONQUER', 'game_state');
+  syncMap(sekaRooms, 'SEKA', 'seka_game_state');
+  syncMap(damaRooms, 'DAMA', 'dama_game_state');
+}
+
 // Socket.io Events
 io.on('connection', (socket) => {
   socket.emit('online_players_updated', getOnlinePlayersData());
@@ -949,6 +1036,7 @@ io.on('connection', (socket) => {
       name: (wallet && wallet.name) || name || prev.name || '',
       phone: (wallet && wallet.phone) || phone || prev.phone || ''
     });
+    rebindUserSocketsInRooms(userId, socket);
     if (wallet) {
       socket.emit('wallet_update', wallet);
     } else {
@@ -999,7 +1087,7 @@ io.on('connection', (socket) => {
       return socket.emit('error_msg', '⏳ ቀድሞ የፈጠሩት ጨዋታ አለ! ጊዜው እስኪያልቅ (Expire እስኪያደርግ) ድረስ ሌላ ጨዋታ መፍጠር አይችሉም።');
     }
 
-    const roomId = `room_${Math.floor(1000 + Math.random() * 9000)}`;
+    const roomId = generateUniqueRoomId('room', rooms);
     const room = new GameRoom(roomId, { id: userId, name, socketId: socket.id }, stake, numPlayers, {
       jokerDouble: hasJokerDouble,
       dubeDouble: hasDubeDouble
@@ -1156,80 +1244,91 @@ io.on('connection', (socket) => {
 
   // Join Table
   socket.on('join_room', async ({ roomId, userId, name }) => {
-    await walletManager.ensureLoaded();
     const room = rooms.get(roomId);
-    if (!room || room.status === 'EXPIRED') return socket.emit('error_msg', 'Room expired or not found');
+    if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Room expired or not found');
+    if (room._joiningLock) return socket.emit('error_msg', '⏳ ጨዋታው እየተጀመረ ነው፤ ትንሽ ይጠብቁ...');
 
-    // Ensure creator is still connected before locking escrow
-    const creatorSock = room.creator && room.creator.socketId ? io.sockets.sockets.get(room.creator.socketId) : null;
-    if (room.status === 'WAITING' && (!creatorSock || !creatorSock.connected)) {
-      if (room.expireTimeout) clearTimeout(room.expireTimeout);
-      room.clearAllTimers();
-      room.status = 'EXPIRED';
-      walletManager.refundEscrow(room.roomId);
-      rooms.delete(roomId);
-      io.emit('rooms_updated');
-      return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
-    }
-
-    const prep = prepareUserToJoinRoom(userId, roomId);
-    if (prep.blocked) return socket.emit('error_msg', prep.message);
-
-    // Preload wallets for all participants before lockEscrow runs
-    for (const p of (room.players || [])) {
-      if (p && p.id) await walletManager.getWalletAsync(p.id);
-    }
-    const userWallet = await walletManager.getWalletAsync(userId);
-    const requiredBalance = room.doubleEnabled ? room.stakeAmount * 2 : room.stakeAmount;
-    if (!userWallet || userWallet.balance < requiredBalance) {
-      const bal = userWallet ? userWallet.balance : 0;
-      return socket.emit('error_msg', room.doubleEnabled
-        ? `⚠️ በቂ balance የለዎትም! ይህ ጨዋታ Double ON ስለሆነ ቢያንስ 2× (${requiredBalance.toLocaleString()} ETB) ያስፈልጋል፤ ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ነው።`
-        : `⚠️ በቂ balance የለዎትም! ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ሲሆን የውርርድ መጠኑ ${room.stakeAmount.toLocaleString()} ETB ነው።`);
-    }
-
-    const result = room.join({ id: userId, name, socketId: socket.id });
-    if (!result.success) return socket.emit('error_msg', result.message);
-
-    if (room.players.length >= room.maxPlayers && room.expireTimeout) {
-      clearTimeout(room.expireTimeout);
-      room.expireTimeout = null;
-    }
-
-    // Safety timer: if Joiner never chooses Joker High/Low within 60s, refund escrow & expire
-    if (room.status === 'CUTTING_JOKER' && !room._cuttingIdleTimeout) {
-      room._cuttingIdleTimeout = setTimeout(() => {
-        if (room.status !== 'CUTTING_JOKER') return;
-        room.clearAllTimers();
-        room.status = 'EXPIRED';
-        walletManager.refundEscrow(room.roomId);
-        for (const p of (room.players || [])) {
-          if (p && p.id) broadcastWallet(p.id);
-          if (p && p.socketId) {
-            io.to(p.socketId).emit('room_expired', {
-              roomId: room.roomId,
-              message: '⏳ በ 60 ሰከንድ ውስጥ ጆከር ስላልተቆረጠ ጨዋታው ተሰርዞ ብሩ ተመልሷል።'
-            });
-          }
-        }
-        rooms.delete(room.roomId);
-        io.emit('rooms_updated');
-        broadcastOnlinePlayers();
-      }, 60 * 1000);
-    }
-
-    socketPlayerMap.set(socket.id, { userId, name, roomId });
-    socket.join(roomId);
-
-    // Update wallet states for all players once table is full & escrow locked
-    if (!result.waitingForMore) {
-      for (const p of room.players) {
-        if (p && p.id) broadcastWallet(p.id);
+    room._joiningLock = true;
+    try {
+      await walletManager.ensureLoaded();
+      if (rooms.get(roomId) !== room || room.status !== 'WAITING') {
+        return socket.emit('error_msg', 'Room expired or already started');
       }
-    }
 
-    io.emit('rooms_updated');
-    broadcastRoomUpdate(room);
+      if (!ensureWaitingRoomParticipantsAlive(room, rooms)) {
+        return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+      }
+
+      const prep = prepareUserToJoinRoom(userId, roomId);
+      if (prep.blocked) return socket.emit('error_msg', prep.message);
+
+      // Preload fresh wallets for all participants before lockEscrow runs
+      for (const p of (room.players || [])) {
+        if (p && p.id) await walletManager.getWalletAsync(p.id);
+      }
+      const userWallet = await walletManager.getWalletAsync(userId);
+
+      // Re-check room validity after async awaits (prevents locking escrow on expired/full rooms)
+      if (rooms.get(roomId) !== room || room.status !== 'WAITING') {
+        return socket.emit('error_msg', '⏳ ጨዋታው ጊዜው አልፏል ወይም ተይዟል፤ ሌላ ጨዋታ ይምረጡ!');
+      }
+      if (!ensureWaitingRoomParticipantsAlive(room, rooms)) {
+        return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+      }
+
+      const requiredBalance = room.doubleEnabled ? room.stakeAmount * 2 : room.stakeAmount;
+      if (!userWallet || userWallet.balance < requiredBalance) {
+        const bal = userWallet ? userWallet.balance : 0;
+        return socket.emit('error_msg', room.doubleEnabled
+          ? `⚠️ በቂ balance የለዎትም! ይህ ጨዋታ Double ON ስለሆነ ቢያንስ 2× (${requiredBalance.toLocaleString()} ETB) ያስፈልጋል፤ ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ነው።`
+          : `⚠️ በቂ balance የለዎትም! ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ሲሆን የውርርድ መጠኑ ${room.stakeAmount.toLocaleString()} ETB ነው።`);
+      }
+
+      const result = room.join({ id: userId, name, socketId: socket.id });
+      if (!result.success) return socket.emit('error_msg', result.message);
+
+      if (room.players.length >= room.maxPlayers && room.expireTimeout) {
+        clearTimeout(room.expireTimeout);
+        room.expireTimeout = null;
+      }
+
+      // Safety timer: if Joiner never chooses Joker High/Low within 60s, refund escrow & expire
+      if (room.status === 'CUTTING_JOKER' && !room._cuttingIdleTimeout) {
+        room._cuttingIdleTimeout = setTimeout(() => {
+          if (room.status !== 'CUTTING_JOKER') return;
+          room.clearAllTimers();
+          room.status = 'EXPIRED';
+          walletManager.refundEscrow(room.roomId);
+          for (const p of (room.players || [])) {
+            if (p && p.id) broadcastWallet(p.id);
+            if (p && p.socketId) {
+              io.to(p.socketId).emit('room_expired', {
+                roomId: room.roomId,
+                message: '⏳ በ 60 ሰከንድ ውስጥ ጆከር ስላልተቆረጠ ጨዋታው ተሰርዞ ብሩ ተመልሷል።'
+              });
+            }
+          }
+          rooms.delete(room.roomId);
+          io.emit('rooms_updated');
+          broadcastOnlinePlayers();
+        }, 60 * 1000);
+      }
+
+      socketPlayerMap.set(socket.id, { userId, name, roomId });
+      socket.join(roomId);
+
+      // Update wallet states for all players once table is full & escrow locked
+      if (!result.waitingForMore) {
+        for (const p of room.players) {
+          if (p && p.id) broadcastWallet(p.id);
+        }
+      }
+
+      io.emit('rooms_updated');
+      broadcastRoomUpdate(room);
+    } finally {
+      room._joiningLock = false;
+    }
   });
 
   // Play Against AI Bot (Single Player mode for instant testing)
@@ -1422,7 +1521,7 @@ io.on('connection', (socket) => {
       return socket.emit('error_msg', '⏳ ቀድሞ የፈጠሩት ጨዋታ አለ! ጊዜው እስኪያልቅ (Expire እስኪያደርግ) ድረስ ሌላ ጨዋታ መፍጠር አይችሉም።');
     }
 
-    const roomId = `seka_${Math.floor(1000 + Math.random() * 9000)}`;
+    const roomId = generateUniqueRoomId('seka', sekaRooms);
     const numPlayers = Number(maxPlayers) === 3 ? 3 : 2;
     const room = new SekaGameRoom(roomId, { id: userId, name, socketId: socket.id }, stake, numPlayers, {
       jokerDouble: hasJokerDouble
@@ -1461,54 +1560,65 @@ io.on('connection', (socket) => {
 
   // Join Seka Table
   socket.on('join_seka_room', async ({ roomId, userId, name }) => {
-    await walletManager.ensureLoaded();
     const room = sekaRooms.get(roomId);
-    if (!room || room.status === 'EXPIRED') return socket.emit('error_msg', 'Seka room expired or not found');
+    if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Seka room expired or not found');
+    if (room._joiningLock) return socket.emit('error_msg', '⏳ ጨዋታው እየተጀመረ ነው፤ ትንሽ ይጠብቁ...');
 
-    // Ensure creator is still connected before locking escrow
-    const creatorSock = room.creator && room.creator.socketId ? io.sockets.sockets.get(room.creator.socketId) : null;
-    if (room.status === 'WAITING' && (!creatorSock || !creatorSock.connected)) {
-      if (room.expireTimeout) clearTimeout(room.expireTimeout);
-      room.clearAllTimers();
-      room.status = 'EXPIRED';
-      walletManager.refundEscrow(room.roomId);
-      sekaRooms.delete(roomId);
-      io.emit('rooms_updated');
-      return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+    room._joiningLock = true;
+    try {
+      await walletManager.ensureLoaded();
+      if (sekaRooms.get(roomId) !== room || room.status !== 'WAITING') {
+        return socket.emit('error_msg', 'Seka room expired or already started');
+      }
+
+      if (!ensureWaitingRoomParticipantsAlive(room, sekaRooms)) {
+        return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+      }
+
+      const prep = prepareUserToJoinRoom(userId, roomId);
+      if (prep.blocked) return socket.emit('error_msg', prep.message);
+
+      // Preload fresh wallets for all participants before lockEscrow runs
+      for (const p of (room.players || [])) {
+        if (p && p.id) await walletManager.getWalletAsync(p.id);
+      }
+      const userWallet = await walletManager.getWalletAsync(userId);
+
+      // Re-check room validity after async awaits
+      if (sekaRooms.get(roomId) !== room || room.status !== 'WAITING') {
+        return socket.emit('error_msg', '⏳ ጨዋታው ጊዜው አልፏል ወይም ተይዟል፤ ሌላ ጨዋታ ይምረጡ!');
+      }
+      if (!ensureWaitingRoomParticipantsAlive(room, sekaRooms)) {
+        return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+      }
+
+      const stake = room.stakeAmount || 100;
+      const requiredBalance = room.doubleEnabled ? stake * 2 : stake;
+      if (!userWallet || userWallet.balance < requiredBalance) {
+        const bal = userWallet ? userWallet.balance : 0;
+        return socket.emit('error_msg', room.doubleEnabled
+          ? `⚠️ በቂ balance የለዎትም! ጆከር ለመሬት ON ስለሆነ ቢያንስ 2× (${requiredBalance.toLocaleString()} ETB) ያስፈልጋል፤ ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ነው።`
+          : `⚠️ በቂ balance የለዎትም! ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ሲሆን የውርርድ መጠኑ ${stake.toLocaleString()} ETB ነው። እባክዎ መጀመሪያ Deposit ያድርጉ።`);
+      }
+
+      const result = room.join({ id: userId, name, socketId: socket.id });
+      if (!result.success) return socket.emit('error_msg', result.message);
+
+      if (room.status === 'PLAYING' && room.expireTimeout) {
+        clearTimeout(room.expireTimeout);
+        room.expireTimeout = null;
+      }
+
+      socketPlayerMap.set(socket.id, { userId, name, roomId, gameType: 'SEKA' });
+      socket.join(roomId);
+
+      for (const p of room.players) {
+        if (p.id) broadcastWallet(p.id);
+      }
+      broadcastSekaRoomUpdate(room);
+    } finally {
+      room._joiningLock = false;
     }
-
-    const prep = prepareUserToJoinRoom(userId, roomId);
-    if (prep.blocked) return socket.emit('error_msg', prep.message);
-
-    // Preload wallets for all participants before lockEscrow runs
-    for (const p of (room.players || [])) {
-      if (p && p.id) await walletManager.getWalletAsync(p.id);
-    }
-    const stake = room.stakeAmount || 100;
-    const requiredBalance = room.doubleEnabled ? stake * 2 : stake;
-    const userWallet = await walletManager.getWalletAsync(userId);
-    if (!userWallet || userWallet.balance < requiredBalance) {
-      const bal = userWallet ? userWallet.balance : 0;
-      return socket.emit('error_msg', room.doubleEnabled
-        ? `⚠️ በቂ balance የለዎትም! ጆከር ለመሬት ON ስለሆነ ቢያንስ 2× (${requiredBalance.toLocaleString()} ETB) ያስፈልጋል፤ ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ነው።`
-        : `⚠️ በቂ balance የለዎትም! ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ሲሆን የውርርድ መጠኑ ${stake.toLocaleString()} ETB ነው። እባክዎ መጀመሪያ Deposit ያድርጉ።`);
-    }
-
-    const result = room.join({ id: userId, name, socketId: socket.id });
-    if (!result.success) return socket.emit('error_msg', result.message);
-
-    if (room.status === 'PLAYING' && room.expireTimeout) {
-      clearTimeout(room.expireTimeout);
-      room.expireTimeout = null;
-    }
-
-    socketPlayerMap.set(socket.id, { userId, name, roomId, gameType: 'SEKA' });
-    socket.join(roomId);
-
-    for (const p of room.players) {
-      if (p.id) broadcastWallet(p.id);
-    }
-    broadcastSekaRoomUpdate(room);
   });
 
   // Play Seka against AI Bot (Free Practice - no balance deducted or added)
@@ -1612,7 +1722,7 @@ io.on('connection', (socket) => {
       return socket.emit('error_msg', '⏳ ቀድሞ የፈጠሩት ጨዋታ አለ! ጊዜው እስኪያልቅ (Expire እስኪያደርግ) ድረስ ሌላ ጨዋታ መፍጠር አይችሉም።');
     }
 
-    const roomId = `dama_${Math.floor(1000 + Math.random() * 9000)}`;
+    const roomId = generateUniqueRoomId('dama', damaRooms);
     const room = new DamaGameRoom(roomId, { id: userId, name, socketId: socket.id }, stake, { mode });
     attachDamaRoomCallbacks(room);
     room.createdAt = Date.now();
@@ -1645,50 +1755,61 @@ io.on('connection', (socket) => {
 
   // Join Dama Table
   socket.on('join_dama_room', async ({ roomId, userId, name }) => {
-    await walletManager.ensureLoaded();
     const room = damaRooms.get(roomId);
-    if (!room || room.status === 'EXPIRED') return socket.emit('error_msg', 'Dama room expired or not found');
+    if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Dama room expired or not found');
+    if (room._joiningLock) return socket.emit('error_msg', '⏳ ጨዋታው እየተጀመረ ነው፤ ትንሽ ይጠብቁ...');
 
-    const creatorSock = room.creator && room.creator.socketId ? io.sockets.sockets.get(room.creator.socketId) : null;
-    if (room.status === 'WAITING' && (!creatorSock || !creatorSock.connected)) {
-      if (room.expireTimeout) clearTimeout(room.expireTimeout);
-      room.clearAllTimers();
-      room.status = 'EXPIRED';
-      walletManager.refundEscrow(room.roomId);
-      damaRooms.delete(roomId);
+    room._joiningLock = true;
+    try {
+      await walletManager.ensureLoaded();
+      if (damaRooms.get(roomId) !== room || room.status !== 'WAITING') {
+        return socket.emit('error_msg', 'Dama room expired or already started');
+      }
+
+      if (!ensureWaitingRoomParticipantsAlive(room, damaRooms)) {
+        return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+      }
+
+      const prep = prepareUserToJoinRoom(userId, roomId);
+      if (prep.blocked) return socket.emit('error_msg', prep.message);
+
+      for (const p of (room.players || [])) {
+        if (p && p.id) await walletManager.getWalletAsync(p.id);
+      }
+      const userWallet = await walletManager.getWalletAsync(userId);
+
+      if (damaRooms.get(roomId) !== room || room.status !== 'WAITING') {
+        return socket.emit('error_msg', '⏳ ጨዋታው ጊዜው አልፏል ወይም ተይዟል፤ ሌላ ጨዋታ ይምረጡ!');
+      }
+      if (!ensureWaitingRoomParticipantsAlive(room, damaRooms)) {
+        return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+      }
+
+      const stake = room.stakeAmount || 10;
+      if (!userWallet || userWallet.balance < stake) {
+        const bal = userWallet ? userWallet.balance : 0;
+        return socket.emit('error_msg', `⚠️ በቂ balance የለዎትም! ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ሲሆን የውርርድ መጠኑ ${stake.toLocaleString()} ETB ነው።`);
+      }
+
+      const result = room.join({ id: userId, name, socketId: socket.id });
+      if (!result.success) return socket.emit('error_msg', result.message);
+
+      if (room.status === 'PLAYING' && room.expireTimeout) {
+        clearTimeout(room.expireTimeout);
+        room.expireTimeout = null;
+      }
+
+      socketPlayerMap.set(socket.id, { userId, name, roomId, gameType: 'DAMA' });
+      socket.join(roomId);
+
+      for (const p of room.players) {
+        if (p.id) broadcastWallet(p.id);
+      }
       io.emit('rooms_updated');
-      return socket.emit('error_msg', '⚠️ የጨዋታው ፈጣሪ ወጥቷል፤ ሌላ ጨዋታ ይምረጡ ወይም ይፍጠሩ!');
+      broadcastDamaRoomUpdate(room);
+    } finally {
+      room._joiningLock = false;
     }
-
-    const prep = prepareUserToJoinRoom(userId, roomId);
-    if (prep.blocked) return socket.emit('error_msg', prep.message);
-
-    for (const p of (room.players || [])) {
-      if (p && p.id) await walletManager.getWalletAsync(p.id);
-    }
-    const stake = room.stakeAmount || 10;
-    const userWallet = await walletManager.getWalletAsync(userId);
-    if (!userWallet || userWallet.balance < stake) {
-      const bal = userWallet ? userWallet.balance : 0;
-      return socket.emit('error_msg', `⚠️ በቂ balance የለዎትም! ያለዎት ሂሳብ ${bal.toLocaleString()} ETB ሲሆን የውርርድ መጠኑ ${stake.toLocaleString()} ETB ነው።`);
-    }
-
-    const result = room.join({ id: userId, name, socketId: socket.id });
-    if (!result.success) return socket.emit('error_msg', result.message);
-
-    if (room.status === 'PLAYING' && room.expireTimeout) {
-      clearTimeout(room.expireTimeout);
-      room.expireTimeout = null;
-    }
-
-    socketPlayerMap.set(socket.id, { userId, name, roomId, gameType: 'DAMA' });
-    socket.join(roomId);
-
-    for (const p of room.players) {
-      if (p.id) broadcastWallet(p.id);
-    }
-    io.emit('rooms_updated');
-    broadcastDamaRoomUpdate(room);
   });
 
   // Play Dama against AI Bot (Free Practice)
@@ -1910,6 +2031,26 @@ io.on('connection', (socket) => {
     return false;
   }
 
+  function scheduleWaitingRoomDisconnectCleanup(room, roomMap, userId) {
+    if (!room || room.status !== 'WAITING') return;
+    if (!findLiveSocketForUser(userId)) {
+      room._creatorDisconnected = true;
+    }
+    setTimeout(() => {
+      if (room.status !== 'WAITING') return;
+      if (!findLiveSocketForUser(userId)) {
+        if (room.expireTimeout) clearTimeout(room.expireTimeout);
+        room.clearAllTimers();
+        room.status = 'EXPIRED';
+        walletManager.refundEscrow(room.roomId);
+        roomMap.delete(room.roomId);
+        io.emit('rooms_updated');
+      } else {
+        room._creatorDisconnected = false;
+      }
+    }, 5000);
+  }
+
   socket.on('disconnect', () => {
     const playerInfo = socketPlayerMap.get(socket.id);
     socketPlayerMap.delete(socket.id);
@@ -1921,22 +2062,7 @@ io.on('connection', (socket) => {
           sRoom.playerLeaveTemp(playerInfo.userId, sRoom.onLeaveTimeoutCallback);
           broadcastSekaRoomUpdate(sRoom);
         } else if (sRoom.status === 'WAITING' && sRoom.creator && sRoom.creator.id === playerInfo.userId) {
-          // Grace 5s for accidental page refresh; if creator doesn't reconnect, cancel ghost WAITING room
-          setTimeout(() => {
-            if (sRoom.status !== 'WAITING') return;
-            let hasCreatorSocket = false;
-            socketPlayerMap.forEach((pInfo) => {
-              if (pInfo.userId === playerInfo.userId) hasCreatorSocket = true;
-            });
-            if (!hasCreatorSocket) {
-              if (sRoom.expireTimeout) clearTimeout(sRoom.expireTimeout);
-              sRoom.clearAllTimers();
-              sRoom.status = 'EXPIRED';
-              walletManager.refundEscrow(sRoom.roomId);
-              sekaRooms.delete(sRoom.roomId);
-              io.emit('rooms_updated');
-            }
-          }, 5000);
+          scheduleWaitingRoomDisconnectCleanup(sRoom, sekaRooms, playerInfo.userId);
         }
       }
 
@@ -1946,21 +2072,7 @@ io.on('connection', (socket) => {
           dRoom.playerLeaveTemp(playerInfo.userId, dRoom.onLeaveTimeoutCallback);
           broadcastDamaRoomUpdate(dRoom);
         } else if (dRoom.status === 'WAITING' && dRoom.creator && dRoom.creator.id === playerInfo.userId) {
-          setTimeout(() => {
-            if (dRoom.status !== 'WAITING') return;
-            let hasCreatorSocket = false;
-            socketPlayerMap.forEach((pInfo) => {
-              if (pInfo.userId === playerInfo.userId) hasCreatorSocket = true;
-            });
-            if (!hasCreatorSocket) {
-              if (dRoom.expireTimeout) clearTimeout(dRoom.expireTimeout);
-              dRoom.clearAllTimers();
-              dRoom.status = 'EXPIRED';
-              walletManager.refundEscrow(dRoom.roomId);
-              damaRooms.delete(dRoom.roomId);
-              io.emit('rooms_updated');
-            }
-          }, 5000);
+          scheduleWaitingRoomDisconnectCleanup(dRoom, damaRooms, playerInfo.userId);
         }
       }
 
@@ -1994,21 +2106,7 @@ io.on('connection', (socket) => {
             broadcastOnlinePlayers();
           }, 60 * 1000);
         } else if (cRoom.status === 'WAITING' && cRoom.creator && cRoom.creator.id === playerInfo.userId) {
-          setTimeout(() => {
-            if (cRoom.status !== 'WAITING') return;
-            let hasCreatorSocket = false;
-            socketPlayerMap.forEach((pInfo) => {
-              if (pInfo.userId === playerInfo.userId) hasCreatorSocket = true;
-            });
-            if (!hasCreatorSocket) {
-              if (cRoom.expireTimeout) clearTimeout(cRoom.expireTimeout);
-              cRoom.clearAllTimers();
-              cRoom.status = 'EXPIRED';
-              walletManager.refundEscrow(cRoom.roomId);
-              rooms.delete(cRoom.roomId);
-              io.emit('rooms_updated');
-            }
-          }, 5000);
+          scheduleWaitingRoomDisconnectCleanup(cRoom, rooms, playerInfo.userId);
         }
       }
     }
@@ -2169,6 +2267,15 @@ function attachDamaRoomCallbacks(room) {
     for (const p of r.players) {
       if (p && p.id) broadcastWallet(p.id);
     }
+    if (r.status === 'EXPIRED') {
+      io.to(r.roomId).emit('room_expired', {
+        roomId: r.roomId,
+        message: '⏳ ጨዋታው ሳይጀመር ጊዜው ስላለፈ ተሰርዞ ብሩ ተመልሷል።'
+      });
+      damaRooms.delete(r.roomId);
+      io.emit('rooms_updated');
+      return;
+    }
     broadcastDamaRoomUpdate(r);
     if (gameFinished) {
       io.to(r.roomId).emit('player_timed_out', {
@@ -2184,6 +2291,15 @@ function attachDamaRoomCallbacks(room) {
   room.onLeaveTimeoutCallback = (r, winner, loser, gameFinished = true) => {
     for (const p of r.players) {
       if (p && p.id) broadcastWallet(p.id);
+    }
+    if (r.status === 'EXPIRED') {
+      io.to(r.roomId).emit('room_expired', {
+        roomId: r.roomId,
+        message: 'ℹ️ ጨዋታው ሳይጀመር ተጫዋቹ ስለወጣ ተሰርዞ ብሩ ተመልሷል።'
+      });
+      damaRooms.delete(r.roomId);
+      io.emit('rooms_updated');
+      return;
     }
     broadcastDamaRoomUpdate(r);
     if (gameFinished) {

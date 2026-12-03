@@ -177,6 +177,16 @@ class WalletManager {
     return wallet;
   }
 
+  hasActiveEscrow(userId) {
+    if (!userId) return false;
+    for (const e of this.escrows.values()) {
+      if (e && Array.isArray(e.playerIds) && e.playerIds.includes(userId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async loginUser({ phone, password }) {
     const cleanPhone = (phone || '').trim();
     if (!cleanPhone) throw new Error('እባክዎ ስልክ ቁጥር ያስገቡ');
@@ -185,52 +195,66 @@ class WalletManager {
     const passHash = hashPassword(password);
     const norm = this._normPhone(cleanPhone);
 
-    // 1. Check local file (exact match first, then normalized last 9 digits)
-    let user = this.usersList.find(u => u.phone === cleanPhone) ||
-      this.usersList.find(u => u.phone && norm && this._normPhone(u.phone) === norm);
-
-    // 2. Check Supabase if not found locally
-    if (!user) {
-      try {
-        let remote = null;
-        if (norm) {
-          const { data: remoteRows } = await supabase
-            .from('users')
-            .select('*')
-            .ilike('phone', `%${norm}%`)
-            .order('created_at', { ascending: false })
-            .limit(1);
-          if (remoteRows && remoteRows.length > 0) {
-            remote = remoteRows[0];
-          }
+    // 1. Check Supabase first so balances and deleted accounts are always authoritative
+    let user = null;
+    let supabaseReachable = false;
+    try {
+      let remote = null;
+      if (norm) {
+        const { data: remoteRows, error } = await supabase
+          .from('users')
+          .select('*')
+          .ilike('phone', `%${norm}%`)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        if (!error) supabaseReachable = true;
+        if (remoteRows && remoteRows.length > 0) {
+          remote = remoteRows[0];
         }
-        if (!remote) {
-          const { data: directRows } = await supabase
-            .from('users')
-            .select('*')
-            .eq('phone', cleanPhone)
-            .order('created_at', { ascending: false })
-            .limit(1);
-          if (directRows && directRows.length > 0) {
-            remote = directRows[0];
-          }
-        }
-        if (remote) {
-          user = {
-            id: remote.id,
-            name: remote.name,
-            phone: remote.phone,
-            passwordHash: remote.password_hash || passHash, // Set initial password if not set
-            balance: remote.balance !== undefined ? remote.balance : 1000,
-            locked: remote.locked || 0,
-            createdAt: remote.created_at
-          };
-          this.usersList.unshift(user);
-          this._saveUsersToFile();
-        }
-      } catch (e) {
-        console.error('[WalletManager] Supabase login error:', e.message);
       }
+      if (!remote) {
+        const { data: directRows, error } = await supabase
+          .from('users')
+          .select('*')
+          .eq('phone', cleanPhone)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        if (!error) supabaseReachable = true;
+        if (directRows && directRows.length > 0) {
+          remote = directRows[0];
+        }
+      }
+      if (remote) {
+        const localRec = this.usersList.find(u => u.id === remote.id);
+        const liveExisting = this.wallets.get(remote.id);
+        const keepLiveBalance = liveExisting && this.hasActiveEscrow(remote.id);
+        user = {
+          id: remote.id,
+          name: remote.name,
+          phone: remote.phone,
+          passwordHash: remote.password_hash || (localRec && localRec.passwordHash) || passHash,
+          balance: keepLiveBalance ? liveExisting.balance : Number(remote.balance ?? 0),
+          locked: keepLiveBalance ? liveExisting.locked : Number(remote.locked ?? 0),
+          createdAt: remote.created_at
+        };
+        const idx = this.usersList.findIndex(u => u.id === remote.id);
+        if (idx >= 0) this.usersList[idx] = user;
+        else this.usersList.unshift(user);
+        this._saveUsersToFile();
+      } else if (supabaseReachable) {
+        // User deleted from Supabase — purge any stale local entry with this phone
+        const beforeLen = this.usersList.length;
+        this.usersList = this.usersList.filter(u => u.phone !== cleanPhone && (!norm || this._normPhone(u.phone) !== norm));
+        if (this.usersList.length !== beforeLen) this._saveUsersToFile();
+      }
+    } catch (e) {
+      console.error('[WalletManager] Supabase login error:', e.message);
+    }
+
+    // 2. Fallback to local file ONLY if Supabase was unreachable
+    if (!user && !supabaseReachable) {
+      user = this.usersList.find(u => u.phone === cleanPhone) ||
+        this.usersList.find(u => u.phone && norm && this._normPhone(u.phone) === norm);
     }
 
     if (!user) {
@@ -247,13 +271,14 @@ class WalletManager {
     }
 
     // Cache wallet
+    const existingLive = this.wallets.get(user.id);
     const wallet = {
       id: user.id,
       name: user.name,
       phone: user.phone,
-      balance: user.balance !== undefined ? user.balance : 1000,
-      locked: user.locked || 0,
-      transactions: []
+      balance: (existingLive && this.hasActiveEscrow(user.id)) ? existingLive.balance : (user.balance !== undefined ? user.balance : 0),
+      locked: (existingLive && this.hasActiveEscrow(user.id)) ? existingLive.locked : (user.locked || 0),
+      transactions: existingLive ? existingLive.transactions : []
     };
     this.wallets.set(user.id, wallet);
 
@@ -288,6 +313,10 @@ class WalletManager {
           if (existingLive) {
             if (byId.name && !this._isGenericName(byId.name)) existingLive.name = byId.name;
             if (byId.phone) existingLive.phone = byId.phone;
+            if (!this.hasActiveEscrow(byId.id)) {
+              existingLive.balance = Number(byId.balance ?? existingLive.balance ?? 0);
+              existingLive.locked = Number(byId.locked ?? existingLive.locked ?? 0);
+            }
             return existingLive;
           }
           const w = {
@@ -414,31 +443,53 @@ class WalletManager {
       }
     }
 
-    // Check in-memory cache first
-    if (this.wallets.has(userId)) {
+    // Refresh from Supabase when cached wallet has no active escrow (prevents stale balance overwrites)
+    if (this.wallets.has(userId) && this.hasActiveEscrow(userId)) {
       const cached = this.wallets.get(userId);
       if (name && !this._isGenericName(name)) cached.name = name;
       if (phone) cached.phone = phone;
       return cached;
     }
 
-    // Try to load from Supabase
-    const { data: existing } = await supabase
+    // Try to load fresh state from Supabase
+    const { data: existing, error: loadErr } = await supabase
       .from('users')
       .select('*')
       .eq('id', userId)
       .maybeSingle();
 
+    if (loadErr && this.wallets.has(userId)) {
+      const cached = this.wallets.get(userId);
+      if (name && !this._isGenericName(name)) cached.name = name;
+      if (phone) cached.phone = phone;
+      return cached;
+    }
+
     if (existing) {
-      const wallet = {
+      const prevCached = this.wallets.get(userId);
+      const wallet = prevCached || {
         id: existing.id,
-        name: (name && !this._isGenericName(name)) ? name : (this._isGenericName(existing.name) ? '' : existing.name),
-        phone: phone || existing.phone,
-        balance: existing.balance,
-        locked: existing.locked,
+        name: '',
+        phone: '',
+        balance: 0,
+        locked: 0,
         transactions: []
       };
+      wallet.id = existing.id;
+      wallet.name = (name && !this._isGenericName(name)) ? name : (this._isGenericName(existing.name) ? '' : existing.name);
+      wallet.phone = phone || existing.phone || wallet.phone;
+      if (!this.hasActiveEscrow(userId)) {
+        wallet.balance = Number(existing.balance ?? 0);
+        wallet.locked = Number(existing.locked ?? 0);
+      }
       this.wallets.set(userId, wallet);
+
+      // Keep local usersList synced
+      const uRec = (this.usersList || []).find(u => u.id === userId);
+      if (uRec && !this.hasActiveEscrow(userId)) {
+        uRec.balance = wallet.balance;
+        uRec.locked = wallet.locked;
+      }
 
       // Update name/phone if changed
       if ((name && !this._isGenericName(name) && name !== existing.name) || (phone && phone !== existing.phone)) {
@@ -450,6 +501,13 @@ class WalletManager {
       }
 
       return wallet;
+    }
+
+    if (this.wallets.has(userId)) {
+      const cached = this.wallets.get(userId);
+      if (name && !this._isGenericName(name)) cached.name = name;
+      if (phone) cached.phone = phone;
+      return cached;
     }
 
     // Create new user in Supabase
@@ -943,46 +1001,70 @@ class WalletManager {
 
   async getAllUsersForAdmin() {
     const byId = new Map();
-
-    // 1. Seed from local users.json and live wallets
+    const localById = new Map();
     for (const u of (this.usersList || [])) {
-      if (this._isBot(u.id)) continue;
-      const liveW = this.wallets.get(u.id);
-      byId.set(u.id, {
-        id: u.id,
-        name: (liveW && liveW.name) || u.name || 'Player',
-        phone: (liveW && liveW.phone) || u.phone || '',
-        balance: liveW ? liveW.balance : (u.balance ?? 0),
-        locked: liveW ? liveW.locked : (u.locked ?? 0),
-        hasPassword: !!(u.passwordHash),
-        createdAt: u.createdAt || null
-      });
+      if (u && u.id) localById.set(u.id, u);
     }
 
-    // 2. Fetch from Supabase users table
+    // 1. Fetch from Supabase users table (authoritative when reachable)
+    let supabaseOk = false;
     try {
-      const { data: rows } = await supabase
+      const { data: rows, error } = await supabase
         .from('users')
         .select('id, name, phone, balance, locked, created_at')
         .order('created_at', { ascending: false })
         .limit(500);
-      if (Array.isArray(rows)) {
+      if (!error && Array.isArray(rows)) {
+        supabaseOk = true;
+        const dbIds = new Set();
         for (const r of rows) {
-          if (this._isBot(r.id)) continue;
+          if (!r || !r.id || this._isBot(r.id)) continue;
+          dbIds.add(r.id);
           const liveW = this.wallets.get(r.id);
-          const existing = byId.get(r.id);
+          const useLive = liveW && this.hasActiveEscrow(r.id);
+          const localRec = localById.get(r.id);
           byId.set(r.id, {
             id: r.id,
-            name: (liveW && liveW.name) || r.name || (existing && existing.name) || 'Player',
-            phone: (liveW && liveW.phone) || r.phone || (existing && existing.phone) || '',
-            balance: liveW ? liveW.balance : (r.balance ?? (existing ? existing.balance : 0)),
-            locked: liveW ? liveW.locked : (r.locked ?? (existing ? existing.locked : 0)),
-            hasPassword: existing ? existing.hasPassword : false,
-            createdAt: r.created_at || (existing && existing.createdAt) || null
+            name: (liveW && liveW.name) || r.name || (localRec && localRec.name) || 'Player',
+            phone: (liveW && liveW.phone) || r.phone || (localRec && localRec.phone) || '',
+            balance: useLive ? liveW.balance : (r.balance ?? 0),
+            locked: useLive ? liveW.locked : (r.locked ?? 0),
+            hasPassword: !!(localRec && localRec.passwordHash),
+            createdAt: r.created_at || (localRec && localRec.createdAt) || null
           });
+        }
+        // If we got the full table (< 500 rows), prune deleted users from local cache/file
+        if (rows.length < 500) {
+          const beforeLen = (this.usersList || []).length;
+          this.usersList = (this.usersList || []).filter(u => u && dbIds.has(u.id));
+          if (this.usersList.length !== beforeLen) {
+            this._saveUsersToFile();
+          }
+          for (const id of Array.from(this.wallets.keys())) {
+            if (!this._isBot(id) && !dbIds.has(id) && !this.hasActiveEscrow(id)) {
+              this.wallets.delete(id);
+            }
+          }
         }
       }
     } catch (e) { }
+
+    // 2. Fallback to local users.json only if Supabase failed
+    if (!supabaseOk) {
+      for (const u of (this.usersList || [])) {
+        if (this._isBot(u.id)) continue;
+        const liveW = this.wallets.get(u.id);
+        byId.set(u.id, {
+          id: u.id,
+          name: (liveW && liveW.name) || u.name || 'Player',
+          phone: (liveW && liveW.phone) || u.phone || '',
+          balance: liveW ? liveW.balance : (u.balance ?? 0),
+          locked: liveW ? liveW.locked : (u.locked ?? 0),
+          hasPassword: !!(u.passwordHash),
+          createdAt: u.createdAt || null
+        });
+      }
+    }
 
     return Array.from(byId.values()).sort((a, b) => {
       const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
