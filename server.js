@@ -3,6 +3,7 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
+const fs = require('fs');
 const path = require('path');
 const { randomUUID: uuidv4 } = require('crypto');
 
@@ -87,9 +88,64 @@ process.on('uncaughtException', (err) => {
   console.error('[UncaughtException]', err);
 });
 
+// Maintenance mode state (toggled from Admin Panel to block user access during errors/updates)
+const MAINTENANCE_FILE = path.join(__dirname, 'data', 'maintenance.json');
+let maintenanceState = { enabled: false, mode: 'maintenance', message: '', updatedAt: null };
+try {
+  if (fs.existsSync(MAINTENANCE_FILE)) {
+    const parsed = JSON.parse(fs.readFileSync(MAINTENANCE_FILE, 'utf8'));
+    if (parsed && typeof parsed === 'object') {
+      maintenanceState = {
+        enabled: !!parsed.enabled,
+        mode: parsed.mode === 'update' ? 'update' : 'maintenance',
+        message: typeof parsed.message === 'string' ? parsed.message : '',
+        updatedAt: parsed.updatedAt || null
+      };
+    }
+  }
+} catch (e) { }
+
+function getMaintenancePayload() {
+  const mode = maintenanceState.mode === 'update' ? 'update' : 'maintenance';
+  const defaultTitle = mode === 'update'
+    ? '🔄 የሲስተም ማሻሻያ ላይ ነው (System Update)'
+    : '🛠️ ሲስተሙ በጥገና ላይ ነው (Under Maintenance)';
+  const defaultMsg = mode === 'update'
+    ? 'የሲስተም ማሻሻያ እየተደረገ ስለሆነ እባክዎ ትንሽ ይጠብቁ — ማሻሻያው እንዳለቀ ወዲያውኑ ይከፈታል።'
+    : 'ጊዜያዊ የጥገና ሥራ እየተሰራ ነው — ችግሩ እስኪፈታ ድረስ እባክዎ ትንሽ ይጠብቁ።';
+  return {
+    enabled: !!maintenanceState.enabled,
+    mode,
+    customMessage: maintenanceState.message || '',
+    title: defaultTitle,
+    message: (maintenanceState.message && maintenanceState.message.trim()) ? maintenanceState.message.trim() : defaultMsg,
+    updatedAt: maintenanceState.updatedAt || null
+  };
+}
+
+function saveMaintenanceState() {
+  try {
+    fs.writeFileSync(MAINTENANCE_FILE, JSON.stringify(maintenanceState, null, 2), 'utf8');
+  } catch (e) { }
+}
+
+function rejectIfMaintenance(socket) {
+  if (!maintenanceState.enabled) return false;
+  const payload = getMaintenancePayload();
+  if (socket) {
+    socket.emit('maintenance_status', payload);
+    socket.emit('error_msg', `${payload.title} — ${payload.message}`);
+  }
+  return true;
+}
+
 // Health check endpoint for Render
 app.get('/health', (req, res) => {
   res.status(200).json({ ok: true, uptime: process.uptime() });
+});
+
+app.get('/api/maintenance/status', (req, res) => {
+  res.json(getMaintenancePayload());
 });
 
 // Supabase config endpoint (for frontend — anon key only)
@@ -112,6 +168,10 @@ app.get('/api/wallet/:userId', async (req, res) => {
 });
 
 app.post('/api/wallet/deposit', rateLimit(15, 60000), async (req, res) => {
+  if (maintenanceState.enabled) {
+    const m = getMaintenancePayload();
+    return res.status(503).json({ success: false, maintenance: true, message: `${m.title} — ${m.message}` });
+  }
   const { userId, amount, method, transactionId } = req.body;
   const num = Math.round((Number(amount) || 0) * 100) / 100;
   if (!userId || !Number.isFinite(num) || num < 10 || num > 100000) {
@@ -184,6 +244,10 @@ app.get('/api/wallet/deposits/:userId', (req, res) => {
 // Submit a Withdraw Request (locks balance immediately until admin approves/rejects)
 const MIN_WITHDRAW_ETB = 100;
 app.post('/api/wallet/withdraw', rateLimit(10, 60000), async (req, res) => {
+  if (maintenanceState.enabled) {
+    const m = getMaintenancePayload();
+    return res.status(503).json({ success: false, maintenance: true, message: `${m.title} — ${m.message}` });
+  }
   const { userId, amount, method, accountNumber, accountName } = req.body;
   const num = Number(amount);
   if (!userId || !Number.isFinite(num) || !Number.isInteger(num) || num < MIN_WITHDRAW_ETB || num > 50000) {
@@ -467,6 +531,32 @@ app.get('/api/admin/live-players', (req, res) => {
 });
 
 // Admin: List pending deposits
+// Admin: Get & Toggle Maintenance / System Update mode
+app.get('/api/admin/maintenance', (req, res) => {
+  const adminKey = req.query.adminKey || req.headers['x-admin-key'];
+  if (!isAdminAuthorized(adminKey)) {
+    return res.status(403).json({ success: false, message: 'Unauthorized' });
+  }
+  res.json({ success: true, ...getMaintenancePayload() });
+});
+
+app.post('/api/admin/maintenance', (req, res) => {
+  const { adminKey, enabled, mode, message } = req.body || {};
+  if (!isAdminAuthorized(adminKey)) {
+    return res.status(403).json({ success: false, message: 'Unauthorized' });
+  }
+  maintenanceState = {
+    enabled: !!enabled,
+    mode: mode === 'update' ? 'update' : 'maintenance',
+    message: typeof message === 'string' ? message.slice(0, 300) : maintenanceState.message,
+    updatedAt: new Date().toISOString()
+  };
+  saveMaintenanceState();
+  const payload = getMaintenancePayload();
+  io.emit('maintenance_status', payload);
+  res.json({ success: true, ...payload });
+});
+
 // Admin: Get all registered users and their balances
 app.get('/api/admin/users', async (req, res) => {
   const adminKey = req.query.adminKey || req.headers['x-admin-key'];
@@ -1022,6 +1112,7 @@ function rebindUserSocketsInRooms(userId, socket) {
 
 // Socket.io Events
 io.on('connection', (socket) => {
+  socket.emit('maintenance_status', getMaintenancePayload());
   socket.emit('online_players_updated', getOnlinePlayersData());
 
   // Join Lobby / Check Registered Player (never auto-creates unauthenticated users)
@@ -1052,6 +1143,7 @@ io.on('connection', (socket) => {
 
   // Create Table
   socket.on('create_room', async ({ userId, name, stakeAmount, maxPlayers, jokerDouble, dubeDouble }) => {
+    if (rejectIfMaintenance(socket)) return;
     cleanupUserFreeBotGames(userId, socket);
     await walletManager.ensureLoaded();
     const stake = Math.floor(Number(stakeAmount) || 0);
@@ -1242,6 +1334,7 @@ io.on('connection', (socket) => {
 
   // Join Table
   socket.on('join_room', async ({ roomId, userId, name }) => {
+    if (rejectIfMaintenance(socket)) return;
     const room = rooms.get(roomId);
     if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Room expired or not found');
     if (room._joiningLock) return socket.emit('error_msg', '⏳ ጨዋታው እየተጀመረ ነው፤ ትንሽ ይጠብቁ...');
@@ -1331,6 +1424,7 @@ io.on('connection', (socket) => {
 
   // Play Against AI Bot (Single Player mode for instant testing)
   socket.on('play_vs_bot', ({ userId, name }) => {
+    if (rejectIfMaintenance(socket)) return;
     cleanupUserFreeBotGames(userId, socket);
     const roomId = `bot_room_${Math.floor(1000 + Math.random() * 9000)}`;
     const room = new GameRoom(roomId, { id: userId, name, socketId: socket.id }, 0);
@@ -1489,6 +1583,7 @@ io.on('connection', (socket) => {
 
   // Create Seka Table
   socket.on('create_seka_room', async ({ userId, name, stakeAmount, maxPlayers, jokerDouble }) => {
+    if (rejectIfMaintenance(socket)) return;
     cleanupUserFreeBotGames(userId, socket);
     await walletManager.ensureLoaded();
     const stake = Math.floor(Number(stakeAmount) || 0);
@@ -1558,6 +1653,7 @@ io.on('connection', (socket) => {
 
   // Join Seka Table
   socket.on('join_seka_room', async ({ roomId, userId, name }) => {
+    if (rejectIfMaintenance(socket)) return;
     const room = sekaRooms.get(roomId);
     if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Seka room expired or not found');
     if (room._joiningLock) return socket.emit('error_msg', '⏳ ጨዋታው እየተጀመረ ነው፤ ትንሽ ይጠብቁ...');
@@ -1621,6 +1717,7 @@ io.on('connection', (socket) => {
 
   // Play Seka against AI Bot (Free Practice - no balance deducted or added)
   socket.on('play_seka_bot', ({ userId, name }) => {
+    if (rejectIfMaintenance(socket)) return;
     cleanupUserFreeBotGames(userId, socket);
     const roomId = `seka_bot_${Math.floor(1000 + Math.random() * 9000)}`;
     const room = new SekaGameRoom(roomId, { id: userId, name, socketId: socket.id }, 0);
@@ -1694,6 +1791,7 @@ io.on('connection', (socket) => {
 
   // Create Dama Table
   socket.on('create_dama_room', async ({ userId, name, stakeAmount, damaMode }) => {
+    if (rejectIfMaintenance(socket)) return;
     cleanupUserFreeBotGames(userId, socket);
     await walletManager.ensureLoaded();
     const stake = Math.floor(Number(stakeAmount) || 0);
@@ -1753,6 +1851,7 @@ io.on('connection', (socket) => {
 
   // Join Dama Table
   socket.on('join_dama_room', async ({ roomId, userId, name }) => {
+    if (rejectIfMaintenance(socket)) return;
     const room = damaRooms.get(roomId);
     if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Dama room expired or not found');
     if (room._joiningLock) return socket.emit('error_msg', '⏳ ጨዋታው እየተጀመረ ነው፤ ትንሽ ይጠብቁ...');
@@ -1812,6 +1911,7 @@ io.on('connection', (socket) => {
 
   // Play Dama against AI Bot (Free Practice)
   socket.on('play_dama_bot', ({ userId, name, damaMode }) => {
+    if (rejectIfMaintenance(socket)) return;
     cleanupUserFreeBotGames(userId, socket);
     const roomId = `dama_bot_${Math.floor(1000 + Math.random() * 9000)}`;
     const mode = damaMode === 'tankegna' ? 'tankegna' : 'egregna';

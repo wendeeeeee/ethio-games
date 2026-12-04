@@ -571,6 +571,31 @@
       </div>
     </div>
 
+    <!-- System Maintenance / Update Control -->
+    <div id="maintenanceControlCard"
+      style="background: #1e293b; border: 1.5px solid #334155; border-radius: 14px; padding: 14px 16px; margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span id="maintenanceStatusBadge"
+          style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 800; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35);">
+          🟢 Live (ክፍት ነው)
+        </span>
+        <span style="font-size: 13px; color: #cbd5e1; font-weight: 700;">የሲስተም መቆጣጠሪያ (Maintenance / Update)</span>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1; justify-content: flex-end;">
+        <select id="maintenanceModeSelect"
+          style="padding: 8px 10px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; color: #f8fafc; font-size: 12px; font-weight: 700;">
+          <option value="maintenance">🛠️ Under Maintenance</option>
+          <option value="update">🔄 System Update</option>
+        </select>
+        <input type="text" id="maintenanceMsgInput" placeholder="አማራጭ መልእክት (ባዶ ከተዉት ነባሩን ይጠቀማል)..."
+          style="padding: 8px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; color: #f8fafc; font-size: 12px; min-width: 220px; flex: 1; max-width: 340px;">
+        <button type="button" id="maintenanceToggleBtn"
+          style="padding: 8px 16px; border-radius: 9px; border: none; font-size: 13px; font-weight: 800; cursor: pointer; background: #ef4444; color: #fff; white-space: nowrap;">
+          🔒 ዝጋ (Turn ON)
+        </button>
+      </div>
+    </div>
+
     <!-- Tabs Bar -->
     <div class="tabs-bar">
       <button class="tab-btn active" data-tab="pending" id="tabPendingBtn">
@@ -741,6 +766,7 @@
           loadWithdrawals();
           loadUsers();
           loadLivePlayers();
+          loadMaintenanceStatus();
         } else {
           authErr.textContent = 'የተሳሳተ Username ወይም Password ነው!';
           authErr.style.display = 'block';
@@ -772,6 +798,7 @@
           loadWithdrawals();
           loadUsers();
           loadLivePlayers();
+          loadMaintenanceStatus();
         } else {
           authErr.style.display = 'block';
           localStorage.removeItem('conquer_admin_key');
@@ -1554,6 +1581,96 @@
 
     socket.on('rooms_updated', () => {
       loadLivePlayers();
+    });
+
+    // Maintenance / System Update Toggle Logic
+    const maintenanceCard = document.getElementById('maintenanceControlCard');
+    const maintenanceStatusBadge = document.getElementById('maintenanceStatusBadge');
+    const maintenanceModeSelect = document.getElementById('maintenanceModeSelect');
+    const maintenanceMsgInput = document.getElementById('maintenanceMsgInput');
+    const maintenanceToggleBtn = document.getElementById('maintenanceToggleBtn');
+    let currentMaintenanceEnabled = false;
+
+    function renderMaintenanceUI(state) {
+      if (!state) return;
+      currentMaintenanceEnabled = !!state.enabled;
+      if (maintenanceModeSelect && state.mode) {
+        maintenanceModeSelect.value = state.mode === 'update' ? 'update' : 'maintenance';
+      }
+      if (maintenanceMsgInput && typeof state.customMessage === 'string' && document.activeElement !== maintenanceMsgInput) {
+        maintenanceMsgInput.value = state.customMessage;
+      }
+      if (currentMaintenanceEnabled) {
+        if (maintenanceCard) maintenanceCard.style.borderColor = '#ef4444';
+        if (maintenanceStatusBadge) {
+          maintenanceStatusBadge.textContent = state.mode === 'update' ? '🔄 System Update (ተዘግቷል)' : '🛠️ Under Maintenance (ተዘግቷል)';
+          maintenanceStatusBadge.style.background = 'rgba(239, 68, 68, 0.18)';
+          maintenanceStatusBadge.style.color = '#fca5a5';
+          maintenanceStatusBadge.style.borderColor = 'rgba(239, 68, 68, 0.45)';
+        }
+        if (maintenanceToggleBtn) {
+          maintenanceToggleBtn.textContent = '🟢 ክፈት (Turn OFF)';
+          maintenanceToggleBtn.style.background = '#10b981';
+        }
+      } else {
+        if (maintenanceCard) maintenanceCard.style.borderColor = '#334155';
+        if (maintenanceStatusBadge) {
+          maintenanceStatusBadge.textContent = '🟢 Live (ክፍት ነው)';
+          maintenanceStatusBadge.style.background = 'rgba(16, 185, 129, 0.15)';
+          maintenanceStatusBadge.style.color = '#34d399';
+          maintenanceStatusBadge.style.borderColor = 'rgba(16, 185, 129, 0.35)';
+        }
+        if (maintenanceToggleBtn) {
+          maintenanceToggleBtn.textContent = '🔒 ዝጋ (Turn ON)';
+          maintenanceToggleBtn.style.background = '#ef4444';
+        }
+      }
+    }
+
+    async function loadMaintenanceStatus() {
+      if (!adminKey) return;
+      try {
+        const res = await fetch(`/api/admin/maintenance?adminKey=${encodeURIComponent(adminKey)}`);
+        const data = await res.json();
+        if (data && data.success) renderMaintenanceUI(data);
+      } catch (e) { }
+    }
+
+    async function saveMaintenanceState(nextEnabled) {
+      if (!adminKey) return;
+      try {
+        const res = await fetch('/api/admin/maintenance', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            adminKey,
+            enabled: nextEnabled,
+            mode: maintenanceModeSelect ? maintenanceModeSelect.value : 'maintenance',
+            message: maintenanceMsgInput ? maintenanceMsgInput.value.trim() : ''
+          })
+        });
+        const data = await res.json();
+        if (data && data.success) {
+          renderMaintenanceUI(data);
+          showToast(data.enabled ? '🔒 ሲስተሙ በጥገና/ማሻሻያ ተዘግቷል (Users Blocked)' : '🟢 ሲስተሙ ተከፍቷል (Site Live)');
+        }
+      } catch (e) {
+        alert('የኔትወርክ ስህተት ተከስቷል');
+      }
+    }
+
+    if (maintenanceToggleBtn) {
+      maintenanceToggleBtn.addEventListener('click', () => {
+        saveMaintenanceState(!currentMaintenanceEnabled);
+      });
+    }
+    if (maintenanceModeSelect) {
+      maintenanceModeSelect.addEventListener('change', () => {
+        if (currentMaintenanceEnabled) saveMaintenanceState(true);
+      });
+    }
+    socket.on('maintenance_status', (state) => {
+      renderMaintenanceUI(state);
     });
 
     // Auto-poll every 10 seconds just in case

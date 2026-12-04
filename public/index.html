@@ -1028,6 +1028,44 @@
     </div>
   </div>
 
+  <!-- REGISTERED USER NOTICE POPUP (Yesterday's Update & Deposit Fixed) -->
+  <div id="depositFixedNoticeModal" class="modal-overlay" style="display: none; z-index: 9000;">
+    <div class="modal-content"
+      style="max-width: 420px; text-align: center; border: 2px solid #10b981; background: #ffffff; color: #0f172a; border-radius: 20px; padding: 24px 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.35);">
+      <div style="font-size: 44px; margin-bottom: 8px;">📢</div>
+      <div style="font-size: 19px; font-weight: 900; color: #065f46; margin-bottom: 10px;">
+        Deposit ሙሉ በሙሉ ተስተካክሏል!
+      </div>
+      <p style="color: #334155; font-size: 14px; line-height: 1.65; margin-bottom: 18px;">
+        ትናንት የሲስተም ማሻሻያ (Update) እየተደረገ ስለነበር <strong>Deposit አልሰራም</strong> ያላችሁ ተጫዋቾች ይቅርታ — አሁን ችግሩ ሙሉ በሙሉ ተስተካክሏል!<br>
+        አሁን በነጻነት Deposit አድርገው መጫወት ይችላሉ።
+      </p>
+      <button type="button" id="closeDepositNoticeBtn"
+        style="width: 100%; background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; padding: 12px 18px; font-size: 15px; font-weight: 800; border-radius: 12px; cursor: pointer;">
+        ✅ እሺ (ገባኝ)
+      </button>
+    </div>
+  </div>
+
+  <!-- FULL-SCREEN MAINTENANCE / SYSTEM UPDATE OVERLAY -->
+  <div id="maintenanceBlockOverlay"
+    style="display: none; position: fixed; inset: 0; z-index: 999999; background: rgba(15, 23, 42, 0.97); backdrop-filter: blur(8px); align-items: center; justify-content: center; padding: 20px;">
+    <div
+      style="max-width: 440px; width: 100%; text-align: center; background: #1e293b; border: 2px solid #ef4444; border-radius: 22px; padding: 30px 24px; color: #f8fafc; box-shadow: 0 25px 60px rgba(0,0,0,0.6);">
+      <div id="maintenanceOverlayIcon" style="font-size: 54px; margin-bottom: 12px;">🛠️</div>
+      <h2 id="maintenanceOverlayTitle" style="font-size: 20px; font-weight: 900; color: #fca5a5; margin: 0 0 10px 0;">
+        ሲስተሙ በጥገና ላይ ነው (Under Maintenance)
+      </h2>
+      <p id="maintenanceOverlayMessage" style="font-size: 14px; color: #cbd5e1; line-height: 1.65; margin: 0 0 22px 0;">
+        ጊዜያዊ የጥገና ሥራ እየተሰራ ነው — ችግሩ እስኪፈታ ድረስ እባክዎ ትንሽ ይጠብቁ።
+      </p>
+      <button type="button" id="maintenanceRecheckBtn"
+        style="background: #334155; color: #f8fafc; border: 1px solid #475569; padding: 10px 18px; border-radius: 10px; font-size: 13px; font-weight: 700; cursor: pointer;">
+        🔄 እንደገና ሞክር (Check Again)
+      </button>
+    </div>
+  </div>
+
   <!-- Global Toast Notification (Works in Home, Lobby & Game Table) -->
   <div id="sortToast" class="sort-toast"></div>
 
@@ -1038,7 +1076,7 @@
 
   <!-- Socket.io & App Script -->
   <script src="/socket.io/socket.io.js"></script>
-  <script src="app.js?v=131"></script>
+  <script src="app.js?v=132"></script>
 </body>
 
 </html>

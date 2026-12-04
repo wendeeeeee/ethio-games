@@ -1099,9 +1099,74 @@ if (registerForm) {
   });
 }
 
+// Maintenance Mode Overlay & Registered-User Deposit Notice Popup
+let isMaintenanceActive = false;
+const DEPOSIT_FIXED_NOTICE_KEY = 'ethio_deposit_fixed_notice_2026_12_04';
+
+function applyMaintenanceState(state) {
+  const overlay = document.getElementById('maintenanceBlockOverlay');
+  const iconEl = document.getElementById('maintenanceOverlayIcon');
+  const titleEl = document.getElementById('maintenanceOverlayTitle');
+  const msgEl = document.getElementById('maintenanceOverlayMessage');
+  if (!state || !state.enabled) {
+    isMaintenanceActive = false;
+    if (overlay) overlay.style.display = 'none';
+    maybeShowRegisteredDepositNotice();
+    return;
+  }
+  isMaintenanceActive = true;
+  if (iconEl) iconEl.textContent = state.mode === 'update' ? '🔄' : '🛠️';
+  if (titleEl && state.title) titleEl.textContent = state.title;
+  if (msgEl && state.message) msgEl.textContent = state.message;
+  if (overlay) overlay.style.display = 'flex';
+  const noticeModal = document.getElementById('depositFixedNoticeModal');
+  if (noticeModal) noticeModal.style.display = 'none';
+}
+
+function maybeShowRegisteredDepositNotice() {
+  if (isMaintenanceActive) return;
+  if (!isUserRegistered || !userPhone) return;
+  if (localStorage.getItem(DEPOSIT_FIXED_NOTICE_KEY) === '1') return;
+  const regModal = document.getElementById('registerModal');
+  if (regModal && regModal.style.display === 'flex') return;
+  const modal = document.getElementById('depositFixedNoticeModal');
+  if (modal && modal.style.display !== 'flex') {
+    modal.style.display = 'flex';
+  }
+}
+
+const closeDepositNoticeBtn = document.getElementById('closeDepositNoticeBtn');
+if (closeDepositNoticeBtn) {
+  closeDepositNoticeBtn.addEventListener('click', () => {
+    localStorage.setItem(DEPOSIT_FIXED_NOTICE_KEY, '1');
+    const modal = document.getElementById('depositFixedNoticeModal');
+    if (modal) modal.style.display = 'none';
+  });
+}
+
+const maintenanceRecheckBtn = document.getElementById('maintenanceRecheckBtn');
+if (maintenanceRecheckBtn) {
+  maintenanceRecheckBtn.addEventListener('click', () => {
+    fetch('/api/maintenance/status')
+      .then(r => r.json())
+      .then(s => applyMaintenanceState(s))
+      .catch(() => {});
+  });
+}
+
+fetch('/api/maintenance/status')
+  .then(r => r.json())
+  .then(s => applyMaintenanceState(s))
+  .catch(() => {});
+
+socket.on('maintenance_status', (state) => {
+  applyMaintenanceState(state);
+});
+
 // Auto-prompt registration or login if not registered
 if (!isUserRegistered || !userPhone) {
   setTimeout(() => {
+    if (isMaintenanceActive) return;
     if (userPhone) {
       openLoginModal();
     } else {
@@ -1200,6 +1265,7 @@ socket.on('active_room_expired', () => {
 
 socket.on('wallet_update', (wallet) => {
   applyWalletUpdate(wallet);
+  maybeShowRegisteredDepositNotice();
 });
 
 socket.on('user_not_registered', () => {
