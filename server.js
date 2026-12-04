@@ -167,15 +167,18 @@ app.get('/api/wallet/:userId', async (req, res) => {
   res.json(wallet);
 });
 
+const _inFlightDepositTxns = new Set();
+const _inFlightWithdrawUsers = new Set();
+
 app.post('/api/wallet/deposit', rateLimit(15, 60000), async (req, res) => {
   if (maintenanceState.enabled) {
     const m = getMaintenancePayload();
     return res.status(503).json({ success: false, maintenance: true, message: `${m.title} — ${m.message}` });
   }
   const { userId, amount, method, transactionId } = req.body;
-  const num = Math.round((Number(amount) || 0) * 100) / 100;
-  if (!userId || !Number.isFinite(num) || num < 10 || num > 100000) {
-    return res.status(400).json({ success: false, message: 'እባክዎ ትክክለኛ የገንዘብ መጠን ያስገቡ (10 - 100,000 ETB)' });
+  const num = Number(amount);
+  if (!userId || !Number.isFinite(num) || !Number.isInteger(num) || num < 10 || num > 100000) {
+    return res.status(400).json({ success: false, message: 'እባክዎ ትክክለኛ የገንዘብ መጠን ያስገቡ (ከ 10 እስከ 100,000 ETB ሙሉ ቁጥር)' });
   }
   if (!transactionId || transactionId.trim().length < 4) {
     return res.status(400).json({ success: false, message: 'እባክዎ Transaction ID ያስገቡ (ቢያንስ 4 ፊደል)' });
@@ -191,6 +194,15 @@ app.post('/api/wallet/deposit', rateLimit(15, 60000), async (req, res) => {
       txnTrimmed = txnTrimmed.toUpperCase();
     }
   }
+
+  const txnKey = txnTrimmed.toLowerCase();
+  if (_inFlightDepositTxns.has(txnKey)) {
+    return res.status(409).json({
+      success: false,
+      message: `⚠️ ይህ Transaction ID (${txnTrimmed}) በመመዝገብ ላይ ነው፤ እባክዎ ትንሽ ይጠብቁ።`
+    });
+  }
+  _inFlightDepositTxns.add(txnKey);
 
   try {
     // Strict duplicate check (local + Supabase) for both PENDING and APPROVED deposits
@@ -228,6 +240,8 @@ app.post('/api/wallet/deposit', rateLimit(15, 60000), async (req, res) => {
   } catch (err) {
     console.error('[Deposit] Error:', err.message);
     res.status(400).json({ success: false, message: err.message || 'ስህተት ተከስቷል፤ እባክዎ እንደገና ይሞክሩ' });
+  } finally {
+    _inFlightDepositTxns.delete(txnKey);
   }
 });
 
@@ -268,6 +282,12 @@ app.post('/api/wallet/withdraw', rateLimit(10, 60000), async (req, res) => {
   if (cleanAccName.length < 2) {
     return res.status(400).json({ success: false, message: 'እባክዎ የአካውንት/ስልክ ባለቤት ሙሉ ስም ያስገቡ (ግድ ነው)' });
   }
+
+  const userKey = String(userId);
+  if (_inFlightWithdrawUsers.has(userKey)) {
+    return res.status(409).json({ success: false, message: '⏳ የWithdraw ጥያቄዎ በመስተናገድ ላይ ነው፤ እባክዎ ትንሽ ይጠብቁ።' });
+  }
+  _inFlightWithdrawUsers.add(userKey);
 
   try {
     // Sync wallet from DB first so balance is accurate even after server restart, and verify user is registered
@@ -312,6 +332,8 @@ app.post('/api/wallet/withdraw', rateLimit(10, 60000), async (req, res) => {
   } catch (err) {
     console.error('[Withdraw] Error:', err.message);
     res.status(400).json({ success: false, message: err.message });
+  } finally {
+    _inFlightWithdrawUsers.delete(userKey);
   }
 });
 
@@ -1015,8 +1037,27 @@ function getOnlinePlayersData() {
   };
 }
 
-function broadcastOnlinePlayers() {
-  io.emit('online_players_updated', getOnlinePlayersData());
+let _onlineBroadcastTimer = null;
+let _lastOnlineBroadcastAt = 0;
+function broadcastOnlinePlayers(force = false) {
+  const now = Date.now();
+  const elapsed = now - _lastOnlineBroadcastAt;
+  if (force || (elapsed >= 2000 && !_onlineBroadcastTimer)) {
+    if (_onlineBroadcastTimer) {
+      clearTimeout(_onlineBroadcastTimer);
+      _onlineBroadcastTimer = null;
+    }
+    _lastOnlineBroadcastAt = now;
+    io.emit('online_players_updated', getOnlinePlayersData());
+    return;
+  }
+  if (_onlineBroadcastTimer) return;
+  const delay = Math.max(250, 2000 - elapsed);
+  _onlineBroadcastTimer = setTimeout(() => {
+    _onlineBroadcastTimer = null;
+    _lastOnlineBroadcastAt = Date.now();
+    io.emit('online_players_updated', getOnlinePlayersData());
+  }, delay);
 }
 
 app.get('/api/online-players', (req, res) => {
@@ -1044,15 +1085,6 @@ function findLiveSocketForUser(userId) {
 
 function ensureWaitingRoomParticipantsAlive(room, roomMap) {
   if (!room || room.status !== 'WAITING') return false;
-  if (room._creatorDisconnected) {
-    if (room.expireTimeout) clearTimeout(room.expireTimeout);
-    room.clearAllTimers();
-    room.status = 'EXPIRED';
-    walletManager.refundEscrow(room.roomId);
-    roomMap.delete(room.roomId);
-    io.emit('rooms_updated');
-    return false;
-  }
   for (const p of (room.players || [])) {
     if (!p || p.isBot) continue;
     let sock = p.socketId ? io.sockets.sockets.get(p.socketId) : null;
@@ -1060,13 +1092,34 @@ function ensureWaitingRoomParticipantsAlive(room, roomMap) {
       const liveSock = findLiveSocketForUser(p.id);
       if (liveSock) {
         p.socketId = liveSock.id;
-        if (room.creator && room.creator.id === p.id) room.creator.socketId = liveSock.id;
+        if (room.creator && room.creator.id === p.id) {
+          room.creator.socketId = liveSock.id;
+          room._creatorDisconnected = false;
+        }
         if (room.joiner && room.joiner.id === p.id) room.joiner.socketId = liveSock.id;
         liveSock.join(room.roomId);
         sock = liveSock;
       }
+    } else if (room.creator && room.creator.id === p.id) {
+      room._creatorDisconnected = false;
     }
     if (!sock || !sock.connected) {
+      if (room.expireTimeout) clearTimeout(room.expireTimeout);
+      room.clearAllTimers();
+      room.status = 'EXPIRED';
+      walletManager.refundEscrow(room.roomId);
+      roomMap.delete(room.roomId);
+      io.emit('rooms_updated');
+      return false;
+    }
+  }
+  if (room._creatorDisconnected) {
+    const creatorLive = room.creator ? findLiveSocketForUser(room.creator.id) : null;
+    if (creatorLive) {
+      room.creator.socketId = creatorLive.id;
+      room._creatorDisconnected = false;
+      creatorLive.join(room.roomId);
+    } else {
       if (room.expireTimeout) clearTimeout(room.expireTimeout);
       room.clearAllTimers();
       room.status = 'EXPIRED';

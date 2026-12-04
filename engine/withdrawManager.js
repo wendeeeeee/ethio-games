@@ -12,6 +12,7 @@ class WithdrawManager {
     this.withdrawals = [];
     this.hasSupabaseTable = null; // null = untested, true/false
     this._lastRefreshAt = 0;
+    this._processingIds = new Set();
     this._loadFromFile();
     this._initSupabaseCheck();
   }
@@ -248,69 +249,87 @@ class WithdrawManager {
   }
 
   async approveWithdraw(id, payoutTxnId = '', adminNote = '') {
-    let w = this.getWithdrawById(id);
-    if (!w) {
-      await this.refreshFromSupabase(true);
-      w = this.getWithdrawById(id);
+    const key = String(id);
+    if (this._processingIds.has(key)) {
+      throw new Error('Withdraw action already in progress');
     }
-    if (!w) throw new Error('Withdraw request not found');
-    if (w.status !== 'PENDING') throw new Error(`Withdraw already ${w.status}`);
-
-    w.status = 'APPROVED';
-    w.payoutTxnId = String(payoutTxnId || '').trim();
-    w.adminNote = adminNote || 'Paid & Approved by Admin';
-    w.reviewedAt = new Date().toISOString();
-
-    this._saveToFile();
-
-    if (this.hasSupabaseTable !== false) {
-      try {
-        const { error } = await supabase.from('withdrawals').update({
-          status: 'APPROVED',
-          payout_txn_id: w.payoutTxnId,
-          admin_note: w.adminNote,
-          reviewed_at: w.reviewedAt
-        }).eq('id', w.id);
-        if (error) console.error('[WithdrawManager] Supabase approve error:', error.message);
-      } catch (e) {
-        console.error('[WithdrawManager] Supabase approve failed:', e.message);
+    this._processingIds.add(key);
+    try {
+      let w = this.getWithdrawById(id);
+      if (!w) {
+        await this.refreshFromSupabase(true);
+        w = this.getWithdrawById(id);
       }
-    }
-    await this._syncBackupTransaction(w, false);
+      if (!w) throw new Error('Withdraw request not found');
+      if (w.status !== 'PENDING') throw new Error(`Withdraw already ${w.status}`);
 
-    return w;
+      w.status = 'APPROVED';
+      w.payoutTxnId = String(payoutTxnId || '').trim();
+      w.adminNote = adminNote || 'Paid & Approved by Admin';
+      w.reviewedAt = new Date().toISOString();
+
+      this._saveToFile();
+
+      if (this.hasSupabaseTable !== false) {
+        try {
+          const { error } = await supabase.from('withdrawals').update({
+            status: 'APPROVED',
+            payout_txn_id: w.payoutTxnId,
+            admin_note: w.adminNote,
+            reviewed_at: w.reviewedAt
+          }).eq('id', w.id);
+          if (error) console.error('[WithdrawManager] Supabase approve error:', error.message);
+        } catch (e) {
+          console.error('[WithdrawManager] Supabase approve failed:', e.message);
+        }
+      }
+      await this._syncBackupTransaction(w, false);
+
+      return w;
+    } finally {
+      this._processingIds.delete(key);
+    }
   }
 
   async rejectWithdraw(id, adminNote = '') {
-    let w = this.getWithdrawById(id);
-    if (!w) {
-      await this.refreshFromSupabase(true);
-      w = this.getWithdrawById(id);
+    const key = String(id);
+    if (this._processingIds.has(key)) {
+      throw new Error('Withdraw action already in progress');
     }
-    if (!w) throw new Error('Withdraw request not found');
-    if (w.status !== 'PENDING') throw new Error(`Withdraw already ${w.status}`);
-
-    w.status = 'REJECTED';
-    w.adminNote = adminNote || 'Rejected by Admin';
-    w.reviewedAt = new Date().toISOString();
-
-    this._saveToFile();
-
-    if (this.hasSupabaseTable !== false) {
-      try {
-        const { error } = await supabase.from('withdrawals').update({
-          status: 'REJECTED',
-          admin_note: w.adminNote,
-          reviewed_at: w.reviewedAt
-        }).eq('id', w.id);
-        if (error) console.error('[WithdrawManager] Supabase reject error:', error.message);
-      } catch (e) {
-        console.error('[WithdrawManager] Supabase reject failed:', e.message);
+    this._processingIds.add(key);
+    try {
+      let w = this.getWithdrawById(id);
+      if (!w) {
+        await this.refreshFromSupabase(true);
+        w = this.getWithdrawById(id);
       }
-    }
-    await this._syncBackupTransaction(w, false);
+      if (!w) throw new Error('Withdraw request not found');
+      if (w.status !== 'PENDING') throw new Error(`Withdraw already ${w.status}`);
 
-    return w;
+      w.status = 'REJECTED';
+      w.adminNote = adminNote || 'Rejected by Admin';
+      w.reviewedAt = new Date().toISOString();
+
+      this._saveToFile();
+
+      if (this.hasSupabaseTable !== false) {
+        try {
+          const { error } = await supabase.from('withdrawals').update({
+            status: 'REJECTED',
+            admin_note: w.adminNote,
+            reviewed_at: w.reviewedAt
+          }).eq('id', w.id);
+          if (error) console.error('[WithdrawManager] Supabase reject error:', error.message);
+        } catch (e) {
+          console.error('[WithdrawManager] Supabase reject failed:', e.message);
+        }
+      }
+      await this._syncBackupTransaction(w, false);
+
+      return w;
+    } finally {
+      this._processingIds.delete(key);
+    }
   }
 
   // Mark ALL pending withdrawals as APPROVED without refunding/double-processing

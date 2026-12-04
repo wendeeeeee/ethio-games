@@ -861,9 +861,13 @@ function normalizeEthPhone(phoneStr) {
   if (!phoneStr) return '';
   let cleaned = phoneStr.replace(/[\s\-\(\)]/g, '');
   if (cleaned.startsWith('+251')) {
-    cleaned = '0' + cleaned.slice(4);
+    cleaned = cleaned.slice(4);
+    if (!cleaned.startsWith('0')) cleaned = '0' + cleaned;
   } else if (cleaned.startsWith('251')) {
-    cleaned = '0' + cleaned.slice(3);
+    cleaned = cleaned.slice(3);
+    if (!cleaned.startsWith('0')) cleaned = '0' + cleaned;
+  } else if (/^(9|7)\d{8}$/.test(cleaned)) {
+    cleaned = '0' + cleaned;
   }
   return cleaned;
 }
@@ -874,6 +878,7 @@ function normalizeEthPhone(phoneStr) {
 if (loginForm) {
   loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (loginErrorMsg) loginErrorMsg.style.display = 'none';
     const rawPhone = (loginPhoneInput ? loginPhoneInput.value : '').trim();
     const rawPass = (loginPassInput ? loginPassInput.value : '').trim();
 
@@ -955,7 +960,10 @@ if (loginForm) {
           balance: wBal
         });
 
+        bindUserSocketListeners();
+        socket.emit('register_user', { userId, name: playerName, phone: userPhone });
         closeRegistrationModal();
+        maybeShowRegisteredDepositNotice();
         playWinSound();
         showSortToast(`🎉 እንኳን ደህና መጡ ${playerName}!`);
       } else {
@@ -1076,6 +1084,8 @@ if (registerForm) {
           balance: wBal
         });
 
+        bindUserSocketListeners();
+        socket.emit('register_user', { userId, name: playerName, phone: userPhone });
         closeRegistrationModal();
         playWinSound();
         showSortToast(`🎉 ምዝገባዎ ተሳክቷል! እንኳን ደህና መጡ ${rawName}!`);
@@ -1284,38 +1294,70 @@ socket.on('user_not_registered', () => {
   openRegistrationModal();
 });
 
-socket.on(`wallet_${userId}`, (wallet) => {
-  applyWalletUpdate(wallet);
-});
+let boundSocketUserId = null;
+let pendingJoinRoomId = null;
+let lastConquerRoomsSig = '';
+let lastSekaRoomsSig = '';
+let lastDamaRoomsSig = '';
 
-// Deposit approved notification
-socket.on(`deposit_approved_${userId}`, (data) => {
-  showSortToast(`🎉 ${data.amount.toLocaleString()} ETB deposit ተረጋግጧል! ወደ balance ገብቷል!`);
-  playWinSound();
-  loadPendingDeposits();
-});
+function bindUserSocketListeners() {
+  if (!userId) return;
+  if (boundSocketUserId && boundSocketUserId !== userId) {
+    socket.off(`wallet_${boundSocketUserId}`);
+    socket.off(`deposit_approved_${boundSocketUserId}`);
+    socket.off(`deposit_rejected_${boundSocketUserId}`);
+    socket.off(`withdraw_approved_${boundSocketUserId}`);
+    socket.off(`withdraw_rejected_${boundSocketUserId}`);
+  } else if (boundSocketUserId === userId) {
+    return;
+  }
+  boundSocketUserId = userId;
 
-// Deposit rejected notification
-socket.on(`deposit_rejected_${userId}`, (data) => {
-  showSortToast(`❌ Deposit ተቀባይነት አላገኘም: ${data.reason || 'ምክንያት አልተገለጸም'}`);
-  loadPendingDeposits();
-});
+  socket.on(`wallet_${userId}`, (wallet) => {
+    applyWalletUpdate(wallet);
+  });
 
-// Withdraw approved notification
-socket.on(`withdraw_approved_${userId}`, (data) => {
-  showSortToast(`💸 ${Number(data.amount).toLocaleString()} ETB Withdraw ተልኳል! (${data.method === 'cbe' ? 'CBE' : 'Telebirr'}: ${data.accountNumber})`);
-  playWinSound();
-  loadPendingWithdrawals();
-});
+  // Deposit approved notification
+  socket.on(`deposit_approved_${userId}`, (data) => {
+    showSortToast(`🎉 ${data.amount.toLocaleString()} ETB deposit ተረጋግጧል! ወደ balance ገብቷል!`);
+    playWinSound();
+    loadPendingDeposits();
+  });
 
-// Withdraw rejected notification (refunded)
-socket.on(`withdraw_rejected_${userId}`, (data) => {
-  showSortToast(`❌ Withdraw ውድቅ ተደርጓል (${Number(data.amount).toLocaleString()} ETB ወደ balance ተመልሷል): ${data.reason || ''}`);
-  loadPendingWithdrawals();
-});
+  // Deposit rejected notification
+  socket.on(`deposit_rejected_${userId}`, (data) => {
+    showSortToast(`❌ Deposit ተቀባይነት አላገኘም: ${data.reason || 'ምክንያት አልተገለጸም'}`);
+    loadPendingDeposits();
+  });
+
+  // Withdraw approved notification
+  socket.on(`withdraw_approved_${userId}`, (data) => {
+    showSortToast(`💸 ${Number(data.amount).toLocaleString()} ETB Withdraw ተልኳል! (${data.method === 'cbe' ? 'CBE' : 'Telebirr'}: ${data.accountNumber})`);
+    playWinSound();
+    loadPendingWithdrawals();
+  });
+
+  // Withdraw rejected notification (refunded)
+  socket.on(`withdraw_rejected_${userId}`, (data) => {
+    showSortToast(`❌ Withdraw ውድቅ ተደርጓል (${Number(data.amount).toLocaleString()} ETB ወደ balance ተመልሷል): ${data.reason || ''}`);
+    loadPendingWithdrawals();
+  });
+}
+bindUserSocketListeners();
 
 socket.on('error_msg', (msg) => {
   isDamaMovePending = false;
+  if (pendingJoinRoomId) {
+    if (currentRoomId === pendingJoinRoomId) currentRoomId = null;
+    if (localStorage.getItem('conquer_active_room_id') === pendingJoinRoomId) {
+      localStorage.removeItem('conquer_active_room_id');
+    }
+    pendingJoinRoomId = null;
+    lastConquerRoomsSig = '';
+    lastSekaRoomsSig = '';
+    lastDamaRoomsSig = '';
+    refreshRoomsList();
+  }
   showSortToast(`⚠️ ${msg}`);
 });
 
@@ -1626,7 +1668,11 @@ socket.on('seka_game_state', (state) => {
   if (state.roomId !== currentRoomId) {
     playerOrderedCardIds = [];
     currentRoomId = state.roomId;
+    isTemporarilyOut = false;
+    activeGameReturnRoomId = null;
+    hideActiveGameReturnBanner();
   }
+  if (pendingJoinRoomId === state.roomId) pendingJoinRoomId = null;
   if (state.status === 'WAITING') {
     localStorage.setItem('conquer_active_room_id', state.roomId);
     refreshSekaRoomsList();
@@ -1723,7 +1769,11 @@ socket.on('dama_game_state', (state) => {
     selectedDamaSquare = null;
     isDamaEfetaMode = false;
     currentRoomId = state.roomId;
+    isTemporarilyOut = false;
+    activeGameReturnRoomId = null;
+    hideActiveGameReturnBanner();
   }
+  if (pendingJoinRoomId === state.roomId) pendingJoinRoomId = null;
   if (state.status === 'WAITING') {
     localStorage.setItem('conquer_active_room_id', state.roomId);
     refreshDamaRoomsList();
@@ -2663,10 +2713,20 @@ async function refreshRoomsList() {
   try {
     const res = await fetch('/api/rooms');
     const rooms = await res.json();
+    if (!roomsListContainer) return;
     if (rooms.length === 0) {
+      const emptySig = 'EMPTY_' + userId;
+      if (lastConquerRoomsSig === emptySig) return;
+      lastConquerRoomsSig = emptySig;
       roomsListContainer.innerHTML = `<p style="color: #64748b; font-size: 13px;">ክፍት ጨዋታ የለም።</p>`;
       return;
     }
+    const sig = rooms.map(r => {
+      const isMy = (r.creatorId && r.creatorId === userId) || (r.roomId === currentWaitingRoomId);
+      return `${r.roomId}:${r.playersCount || 1}:${r.stakeAmount}:${isMy ? 1 : 0}:${r.jokerDouble ? 1 : 0}:${r.dubeDouble ? 1 : 0}`;
+    }).join('|');
+    if (sig === lastConquerRoomsSig) return;
+    lastConquerRoomsSig = sig;
     roomsListContainer.innerHTML = rooms.map(r => {
       const isMyRoom = (r.creatorId && r.creatorId === userId) || (r.roomId === currentWaitingRoomId);
       const expSec = r.expiresIn !== undefined ? r.expiresIn : 60;
@@ -2708,9 +2768,18 @@ async function refreshSekaRoomsList() {
     const sekaContainer = document.getElementById('sekaRoomsListContainer');
     if (!sekaContainer) return;
     if (rooms.length === 0) {
+      const emptySig = 'EMPTY_' + userId;
+      if (lastSekaRoomsSig === emptySig) return;
+      lastSekaRoomsSig = emptySig;
       sekaContainer.innerHTML = `<p style="color: #64748b; font-size: 13px;">ክፍት ጨዋታ የለም።</p>`;
       return;
     }
+    const sig = rooms.map(r => {
+      const isMy = (r.creatorId && r.creatorId === userId) || (r.roomId === currentWaitingRoomId);
+      return `${r.roomId}:${r.playersCount || 1}:${r.stakeAmount}:${isMy ? 1 : 0}:${r.jokerDouble ? 1 : 0}`;
+    }).join('|');
+    if (sig === lastSekaRoomsSig) return;
+    lastSekaRoomsSig = sig;
     sekaContainer.innerHTML = rooms.map(r => {
       const isMyRoom = (r.creatorId && r.creatorId === userId) || (r.roomId === currentWaitingRoomId);
       const expSec = r.expiresIn !== undefined ? r.expiresIn : 60;
@@ -2768,6 +2837,10 @@ window.cancelCreatedRoom = function (roomId) {
   localStorage.removeItem('conquer_active_room_id');
   currentWaitingRoomId = null;
   currentRoomId = null;
+  pendingJoinRoomId = null;
+  lastConquerRoomsSig = '';
+  lastSekaRoomsSig = '';
+  lastDamaRoomsSig = '';
   playCardSound();
   showSortToast('ጠረጴዛው ተሰርዟል፤ አዲስ ጨዋታ መፍጠር ይችላሉ');
   refreshSekaRoomsList();
@@ -2782,9 +2855,18 @@ async function refreshDamaRoomsList() {
     const damaContainer = document.getElementById('damaRoomsListContainer');
     if (!damaContainer) return;
     if (!Array.isArray(dRooms) || dRooms.length === 0) {
+      const emptySig = 'EMPTY_' + userId;
+      if (lastDamaRoomsSig === emptySig) return;
+      lastDamaRoomsSig = emptySig;
       damaContainer.innerHTML = `<p style="color: #64748b; font-size: 13px;">ክፍት ጨዋታ የለም።</p>`;
       return;
     }
+    const sig = dRooms.map(r => {
+      const isMy = (r.creatorId && r.creatorId === userId) || (r.roomId === currentWaitingRoomId);
+      return `${r.roomId}:${r.playersCount || 1}:${r.stakeAmount}:${isMy ? 1 : 0}:${r.damaMode || ''}`;
+    }).join('|');
+    if (sig === lastDamaRoomsSig) return;
+    lastDamaRoomsSig = sig;
     damaContainer.innerHTML = dRooms.map(r => {
       const isMyRoom = (r.creatorId && r.creatorId === userId) || (r.roomId === currentWaitingRoomId);
       const expSec = r.expiresIn !== undefined ? r.expiresIn : 60;
@@ -2840,9 +2922,9 @@ window.joinDamaRoom = function (roomId) {
   if (!requireAuth('⚠️ ጨዋታውን ለመቀላቀል እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) {
     return;
   }
+  pendingJoinRoomId = roomId;
   currentRoomId = roomId;
   selectedDamaSquare = null;
-  localStorage.setItem('conquer_active_room_id', roomId);
   playCardSound();
   socket.emit('join_dama_room', { roomId, userId, name: playerName || 'ተጫዋች' });
 };
@@ -2851,8 +2933,8 @@ window.joinRoom = function (roomId) {
   if (!requireAuth('⚠️ ጨዋታውን ለመቀላቀል እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) {
     return;
   }
+  pendingJoinRoomId = roomId;
   currentRoomId = roomId;
-  localStorage.setItem('conquer_active_room_id', roomId);
   playCardSound();
   socket.emit('join_room', { roomId, userId, name: playerName || 'ተጫዋች' });
 };
@@ -2862,8 +2944,8 @@ window.joinSekaRoom = function (roomId) {
     return;
   }
   const sName = playerName || 'ተጫዋች';
+  pendingJoinRoomId = roomId;
   currentRoomId = roomId;
-  localStorage.setItem('conquer_active_room_id', roomId);
   playCardSound();
   socket.emit('join_seka_room', { roomId, userId, name: sName });
 };

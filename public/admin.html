@@ -742,6 +742,7 @@
     }
 
     loginBtn.addEventListener('click', async () => {
+      authErr.style.display = 'none';
       const username = adminUserInput ? adminUserInput.value.trim() : '';
       const password = pinInput.value.trim();
       if (!username || !password) {
@@ -749,6 +750,10 @@
         authErr.style.display = 'block';
         return;
       }
+
+      const origText = loginBtn.textContent;
+      loginBtn.disabled = true;
+      loginBtn.textContent = '⏳ በመግባት ላይ...';
 
       try {
         const res = await fetch('/api/admin/login', {
@@ -768,22 +773,27 @@
           loadLivePlayers();
           loadMaintenanceStatus();
         } else {
-          authErr.textContent = 'የተሳሳተ Username ወይም Password ነው!';
+          authErr.textContent = data?.message || 'የተሳሳተ Username ወይም Password ነው!';
           authErr.style.display = 'block';
         }
       } catch (e) {
         authErr.textContent = 'የኔትወርክ ስህተት ተከስቷል';
         authErr.style.display = 'block';
+      } finally {
+        loginBtn.disabled = false;
+        loginBtn.textContent = origText;
       }
     });
 
     if (adminUserInput) {
-      adminUserInput.addEventListener('keypress', (e) => {
+      adminUserInput.addEventListener('input', () => { authErr.style.display = 'none'; });
+      adminUserInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && pinInput) pinInput.focus();
       });
     }
 
-    pinInput.addEventListener('keypress', (e) => {
+    pinInput.addEventListener('input', () => { authErr.style.display = 'none'; });
+    pinInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') loginBtn.click();
     });
 

@@ -673,6 +673,8 @@ class WalletManager {
     const next = prev.then(async () => {
       const live = this.wallets.get(userId);
       if (!live) return;
+      live.balance = Math.max(0, Math.round(Number(live.balance) || 0));
+      live.locked = Math.max(0, Math.round(Number(live.locked) || 0));
       let { error } = await supabase.from('users').update({
         balance: live.balance,
         locked: live.locked,
@@ -681,6 +683,8 @@ class WalletManager {
       if (error) {
         await new Promise(r => setTimeout(r, 250));
         const retryLive = this.wallets.get(userId) || live;
+        retryLive.balance = Math.max(0, Math.round(Number(retryLive.balance) || 0));
+        retryLive.locked = Math.max(0, Math.round(Number(retryLive.locked) || 0));
         const retryRes = await supabase.from('users').update({
           balance: retryLive.balance,
           locked: retryLive.locked,
@@ -1002,15 +1006,18 @@ class WalletManager {
     if (!escrow) return null;
     this.escrows.delete(roomId);
 
-    const lockPerPlayer = escrow.lockPerPlayer || escrow.stakeAmount;
-    const feePerPlayer = Math.round(escrow.stakeAmount * feeRate * 100) / 100;
-    const refundPerPlayer = Math.max(0, Math.round((lockPerPlayer - feePerPlayer) * 100) / 100);
+    const lockPerPlayer = Math.round(Number(escrow.lockPerPlayer || escrow.stakeAmount) || 0);
+    // Keep all DB-persisted amounts as integers (users.balance & users.locked are INTEGER in Supabase)
+    const rawFee = escrow.stakeAmount * feeRate;
+    const feePerPlayer = rawFee > 0 ? Math.max(1, Math.min(lockPerPlayer, Math.round(rawFee))) : 0;
+    const refundPerPlayer = Math.max(0, lockPerPlayer - feePerPlayer);
     const playerIds = escrow.playerIds || [escrow.player1Id, escrow.player2Id].filter(Boolean);
 
     for (const pid of playerIds) {
       const pWallet = this.getWallet(pid);
       pWallet.balance += refundPerPlayer;
       pWallet.locked = Math.max(0, pWallet.locked - lockPerPlayer);
+      if (!Array.isArray(pWallet.transactions)) pWallet.transactions = [];
       pWallet.transactions.push({
         type: 'MONTE_REFUND',
         amount: refundPerPlayer,
