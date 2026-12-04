@@ -20,6 +20,9 @@ class WalletManager {
     // Escrow pots by roomId: { roomId: { amount, players: [] } }
     this.escrows = new Map();
     this.usersList = [];
+    this._saveQueues = new Map();
+    this._pendingSaves = new Map();
+    this._dirtyUsers = new Set();
     this._supabaseLoadedSuccess = false;
     this._loadUsersFromFile();
     this.readyPromise = this._loadAllFromSupabase();
@@ -187,6 +190,23 @@ class WalletManager {
     return false;
   }
 
+  async _flushPendingSaves(userId) {
+    if (!userId) return;
+    while ((this._pendingSaves.get(userId) || 0) > 0) {
+      const p = this._saveQueues.get(userId);
+      if (!p) break;
+      try { await p; } catch (e) { }
+    }
+    if (this._dirtyUsers.has(userId)) {
+      await this._saveBalanceToDb(userId);
+    }
+  }
+
+  _canOverwriteFromDb(userId) {
+    if (!userId) return false;
+    return !this.hasActiveEscrow(userId) && !this._dirtyUsers.has(userId) && (this._pendingSaves.get(userId) || 0) === 0;
+  }
+
   async loginUser({ phone, password }) {
     const cleanPhone = (phone || '').trim();
     if (!cleanPhone) throw new Error('እባክዎ ስልክ ቁጥር ያስገቡ');
@@ -225,9 +245,10 @@ class WalletManager {
         }
       }
       if (remote) {
+        await this._flushPendingSaves(remote.id);
         const localRec = this.usersList.find(u => u.id === remote.id);
         const liveExisting = this.wallets.get(remote.id);
-        const keepLiveBalance = liveExisting && this.hasActiveEscrow(remote.id);
+        const keepLiveBalance = liveExisting && !this._canOverwriteFromDb(remote.id);
         user = {
           id: remote.id,
           name: remote.name,
@@ -303,6 +324,7 @@ class WalletManager {
 
     try {
       if (userId) {
+        await this._flushPendingSaves(userId);
         const { data: byId } = await supabase
           .from('users')
           .select('*')
@@ -313,7 +335,7 @@ class WalletManager {
           if (existingLive) {
             if (byId.name && !this._isGenericName(byId.name)) existingLive.name = byId.name;
             if (byId.phone) existingLive.phone = byId.phone;
-            if (!this.hasActiveEscrow(byId.id)) {
+            if (this._canOverwriteFromDb(byId.id)) {
               existingLive.balance = Number(byId.balance ?? existingLive.balance ?? 0);
               existingLive.locked = Number(byId.locked ?? existingLive.locked ?? 0);
             }
@@ -341,10 +363,15 @@ class WalletManager {
             .limit(1);
           if (rows && rows.length > 0 && rows[0].phone) {
             const r = rows[0];
+            await this._flushPendingSaves(r.id);
             const existingLive = this.wallets.get(r.id);
             if (existingLive) {
               if (r.name && !this._isGenericName(r.name)) existingLive.name = r.name;
               if (r.phone) existingLive.phone = r.phone;
+              if (this._canOverwriteFromDb(r.id)) {
+                existingLive.balance = Number(r.balance ?? existingLive.balance ?? 0);
+                existingLive.locked = Number(r.locked ?? existingLive.locked ?? 0);
+              }
               return existingLive;
             }
             const w = {
@@ -443,8 +470,11 @@ class WalletManager {
       }
     }
 
-    // Refresh from Supabase when cached wallet has no active escrow (prevents stale balance overwrites)
-    if (this.wallets.has(userId) && this.hasActiveEscrow(userId)) {
+    // Flush any in-flight DB writes for this user BEFORE reading from Supabase
+    await this._flushPendingSaves(userId);
+
+    // Keep cached wallet as-is if currently in an active escrow or unsaved dirty state
+    if (this.wallets.has(userId) && !this._canOverwriteFromDb(userId)) {
       const cached = this.wallets.get(userId);
       if (name && !this._isGenericName(name)) cached.name = name;
       if (phone) cached.phone = phone;
@@ -478,7 +508,7 @@ class WalletManager {
       wallet.id = existing.id;
       wallet.name = (name && !this._isGenericName(name)) ? name : (this._isGenericName(existing.name) ? '' : existing.name);
       wallet.phone = phone || existing.phone || wallet.phone;
-      if (!this.hasActiveEscrow(userId)) {
+      if (this._canOverwriteFromDb(userId)) {
         wallet.balance = Number(existing.balance ?? 0);
         wallet.locked = Number(existing.locked ?? 0);
       }
@@ -486,7 +516,7 @@ class WalletManager {
 
       // Keep local usersList synced
       const uRec = (this.usersList || []).find(u => u.id === userId);
-      if (uRec && !this.hasActiveEscrow(userId)) {
+      if (uRec && this._canOverwriteFromDb(userId)) {
         uRec.balance = wallet.balance;
         uRec.locked = wallet.locked;
       }
@@ -624,10 +654,10 @@ class WalletManager {
     }
   }
 
-  async _saveBalanceToDb(userId) {
-    if (this._isBot(userId)) return;
+  _saveBalanceToDb(userId) {
+    if (this._isBot(userId) || !userId) return Promise.resolve();
     const wallet = this.wallets.get(userId);
-    if (!wallet) return;
+    if (!wallet) return Promise.resolve();
 
     // Keep local usersList & data/users.json in sync with live wallet balance
     const uRec = (this.usersList || []).find(u => u.id === userId);
@@ -637,15 +667,43 @@ class WalletManager {
       this._saveUsersToFile();
     }
 
-    try {
-      await supabase.from('users').update({
-        balance: wallet.balance,
-        locked: wallet.locked,
+    // Serialize all Supabase writes per userId so older updates NEVER overwrite newer balances
+    this._pendingSaves.set(userId, (this._pendingSaves.get(userId) || 0) + 1);
+    const prev = this._saveQueues.get(userId) || Promise.resolve();
+    const next = prev.then(async () => {
+      const live = this.wallets.get(userId);
+      if (!live) return;
+      let { error } = await supabase.from('users').update({
+        balance: live.balance,
+        locked: live.locked,
         updated_at: new Date().toISOString()
       }).eq('id', userId);
-    } catch (err) {
-      console.error('[WalletManager] Save balance error:', err.message);
-    }
+      if (error) {
+        await new Promise(r => setTimeout(r, 250));
+        const retryLive = this.wallets.get(userId) || live;
+        const retryRes = await supabase.from('users').update({
+          balance: retryLive.balance,
+          locked: retryLive.locked,
+          updated_at: new Date().toISOString()
+        }).eq('id', userId);
+        error = retryRes.error;
+      }
+      if (error) {
+        this._dirtyUsers.add(userId);
+        console.error('[WalletManager] Save balance failed:', error.message);
+      } else {
+        this._dirtyUsers.delete(userId);
+      }
+    }).catch((err) => {
+      this._dirtyUsers.add(userId);
+      console.error('[WalletManager] Save balance error:', err && err.message ? err.message : err);
+    }).finally(() => {
+      const rem = Math.max(0, (this._pendingSaves.get(userId) || 1) - 1);
+      if (rem === 0) this._pendingSaves.delete(userId);
+      else this._pendingSaves.set(userId, rem);
+    });
+    this._saveQueues.set(userId, next);
+    return next;
   }
 
   async updateProfileAsync(userId, { name, phone }) {
@@ -694,22 +752,26 @@ class WalletManager {
     return wallet;
   }
 
-  withdraw(userId, amount) {
+  withdraw(userId, amount, options = {}) {
     const wallet = this.getWallet(userId);
     if (wallet.balance < amount) return { success: false, message: 'Insufficient balance' };
     wallet.balance -= amount;
     wallet.transactions.push({
-      type: 'WITHDRAW',
+      type: (options && options.adminNote) ? 'ADMIN_DEBIT' : 'WITHDRAW',
       amount,
       date: new Date().toISOString()
     });
     this._saveBalanceToDb(userId);
-    supabase.from('transactions').insert({
-      user_id: userId,
-      type: 'WITHDRAW',
-      amount: -amount,
-      description: `Withdraw ${amount} ETB`
-    }).then(() => { }).catch(() => { });
+    if (!(options && options.skipTxLog)) {
+      supabase.from('transactions').insert({
+        user_id: userId,
+        type: (options && options.adminNote) ? 'ADMIN_DEBIT' : 'WITHDRAW',
+        amount: -amount,
+        description: (options && options.adminNote)
+          ? `Admin debit ${amount} ETB: ${String(options.adminNote).trim()}`
+          : `Withdraw ${amount} ETB`
+      }).then(() => { }).catch(() => { });
+    }
     return { success: true, wallet };
   }
 
@@ -765,6 +827,9 @@ class WalletManager {
   }
 
   lockEscrow(roomId, player1Id, player2Id, stakeAmount, options = {}) {
+    if (this.escrows.has(roomId)) {
+      return { success: false, message: 'Escrow already locked for this room' };
+    }
     let playerIds = [];
     let stake = stakeAmount;
     let opts = options;
@@ -831,6 +896,8 @@ class WalletManager {
   payoutWinner(roomId, winnerId, options = {}) {
     const escrow = this.escrows.get(roomId);
     if (!escrow) return null;
+    // Claim escrow immediately so concurrent settlement calls can never double-pay
+    this.escrows.delete(roomId);
 
     const winnerWallet = this.getWallet(winnerId);
     const playerIds = escrow.playerIds || [escrow.player1Id, escrow.player2Id].filter(Boolean);
@@ -840,7 +907,7 @@ class WalletManager {
     const effectivePot = effectiveStake * playerIds.length;
     const refundPerPlayer = Math.max(0, lockPerPlayer - effectiveStake);
 
-    // Release locked stakes and refund unused 1x lock if double was not triggered
+    // 1. Update ALL in-memory balances first (release locks + refund unused double lock + credit winner)
     for (const pid of playerIds) {
       const pWallet = this.getWallet(pid);
       pWallet.locked = Math.max(0, pWallet.locked - lockPerPlayer);
@@ -852,18 +919,6 @@ class WalletManager {
           roomId,
           date: new Date().toISOString()
         });
-      }
-      if (!this._isBot(pid)) {
-        this._saveBalanceToDb(pid);
-        if (refundPerPlayer > 0) {
-          supabase.from('transactions').insert({
-            user_id: pid,
-            type: 'ESCROW_REFUND',
-            amount: refundPerPlayer,
-            room_id: roomId,
-            description: `Refund unused double lock ${refundPerPlayer} ETB for game ${roomId}`
-          }).then(() => { }).catch(() => { });
-        }
       }
     }
 
@@ -883,9 +938,28 @@ class WalletManager {
       date: new Date().toISOString()
     });
 
-    // Persist
+    // 2. Persist ONCE per unique participant AFTER all balance math is complete
+    const uniquePlayers = new Set(playerIds);
+    uniquePlayers.add(winnerId);
+    for (const pid of uniquePlayers) {
+      if (!this._isBot(pid)) {
+        this._saveBalanceToDb(pid);
+      }
+    }
+
+    // 3. Record transaction audit logs in Supabase
+    for (const pid of playerIds) {
+      if (!this._isBot(pid) && refundPerPlayer > 0) {
+        supabase.from('transactions').insert({
+          user_id: pid,
+          type: 'ESCROW_REFUND',
+          amount: refundPerPlayer,
+          room_id: roomId,
+          description: `Refund unused double lock ${refundPerPlayer} ETB for game ${roomId}`
+        }).then(() => { }).catch(() => { });
+      }
+    }
     if (!this._isBot(winnerId)) {
-      this._saveBalanceToDb(winnerId);
       supabase.from('transactions').insert({
         user_id: winnerId,
         type: 'GAME_WIN',
@@ -895,13 +969,13 @@ class WalletManager {
       }).then(() => { }).catch(() => { });
     }
 
-    this.escrows.delete(roomId);
     return { winnerWallet, netWin, rake: platformRake, effectivePot, isDouble, refundPerPlayer };
   }
 
   refundEscrow(roomId) {
     const escrow = this.escrows.get(roomId);
     if (!escrow) return;
+    this.escrows.delete(roomId);
 
     const refundAmt = escrow.lockPerPlayer || escrow.stakeAmount;
     const playerIds = escrow.playerIds || [escrow.player1Id, escrow.player2Id].filter(Boolean);
@@ -920,14 +994,13 @@ class WalletManager {
         }).then(() => { }).catch(() => { });
       }
     }
-
-    this.escrows.delete(roomId);
   }
 
   // Monte settlement: 5% platform fee deducted from each player's base stake, 95% (+ any 2x double lock) refunded
   settleMonte(roomId, feeRate = 0.05) {
     const escrow = this.escrows.get(roomId);
     if (!escrow) return null;
+    this.escrows.delete(roomId);
 
     const lockPerPlayer = escrow.lockPerPlayer || escrow.stakeAmount;
     const feePerPlayer = Math.round(escrow.stakeAmount * feeRate * 100) / 100;
@@ -1021,7 +1094,7 @@ class WalletManager {
           if (!r || !r.id || this._isBot(r.id)) continue;
           dbIds.add(r.id);
           const liveW = this.wallets.get(r.id);
-          const useLive = liveW && this.hasActiveEscrow(r.id);
+          const useLive = liveW && !this._canOverwriteFromDb(r.id);
           const localRec = localById.get(r.id);
           byId.set(r.id, {
             id: r.id,

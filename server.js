@@ -299,6 +299,7 @@ app.post('/api/admin/user/credit', async (req, res) => {
     }
 
     const wallet = walletManager.deposit(userId, num);
+    await walletManager._flushPendingSaves(userId);
     const txnId = 'ADMIN_' + Date.now().toString().slice(-6);
     const deposit = await depositManager.createDeposit({
       userId,
@@ -345,22 +346,12 @@ app.post('/api/admin/user/debit', async (req, res) => {
       });
     }
 
-    const resWithdraw = walletManager.withdraw(userId, num);
+    const adminNote = (note && String(note).trim()) || 'Admin debit';
+    const resWithdraw = walletManager.withdraw(userId, num, { adminNote });
     if (!resWithdraw || !resWithdraw.success) {
       return res.status(400).json({ success: false, message: (resWithdraw && resWithdraw.message) || 'በቂ ሂሳብ የለም' });
     }
-    await walletManager._saveBalanceToDb(userId);
-
-    if (note) {
-      try {
-        await supabase.from('transactions').insert({
-          user_id: userId,
-          type: 'ADMIN_DEBIT',
-          amount: -num,
-          description: `Admin debit ${num} ETB: ${String(note).trim()}`
-        });
-      } catch (e) { }
-    }
+    await walletManager._flushPendingSaves(userId);
 
     io.emit(`wallet_${userId}`, resWithdraw.wallet);
     broadcastWallet(userId);
@@ -518,8 +509,11 @@ app.post('/api/admin/deposit/approve', async (req, res) => {
 
   try {
     const deposit = await depositManager.approveDeposit(depositId, note);
+    // Load fresh wallet from Supabase first so existing balance is never overwritten
+    await walletManager.getWalletAsync(deposit.userId);
     // Credit the user's wallet
     const wallet = walletManager.deposit(deposit.userId, deposit.amount);
+    await walletManager._flushPendingSaves(deposit.userId);
 
     // Notify user via socket
     io.emit(`wallet_${deposit.userId}`, wallet);
@@ -616,7 +610,9 @@ app.post('/api/admin/withdraw/approve', async (req, res) => {
 
   try {
     const w = await withdrawManager.approveWithdraw(withdrawId, payoutTxnId, note);
+    await walletManager.getWalletAsync(w.userId);
     const wallet = walletManager.completeWithdraw(w.userId, w.amount, w.method, w.accountNumber);
+    await walletManager._flushPendingSaves(w.userId);
 
     io.emit(`wallet_${w.userId}`, wallet);
     io.emit(`withdraw_approved_${w.userId}`, {
@@ -644,7 +640,9 @@ app.post('/api/admin/withdraw/reject', async (req, res) => {
 
   try {
     const w = await withdrawManager.rejectWithdraw(withdrawId, reason || 'የተሰጠው መረጃ ትክክል አይደለም / አልተሳካም');
+    await walletManager.getWalletAsync(w.userId);
     const wallet = walletManager.refundWithdraw(w.userId, w.amount);
+    await walletManager._flushPendingSaves(w.userId);
 
     io.emit(`wallet_${w.userId}`, wallet);
     io.emit(`withdraw_rejected_${w.userId}`, {
