@@ -85,6 +85,7 @@ class GameRoom {
 
   clearAllTimers() {
     this.clearTurnTimer();
+    this.resetPoke();
     if (this.leaveTimeouts) {
       for (const uid in this.leaveTimeouts) {
         clearTimeout(this.leaveTimeouts[uid]);
@@ -101,7 +102,7 @@ class GameRoom {
   }
 
   playerLeaveTemp(userId, onTimeout) {
-    if (this.status !== 'PLAYING' || this.isFreeBot) return;
+    if (this.status !== 'PLAYING' || this.isFreeBot || this.eliminatedPlayers.has(userId)) return;
     const leftPlayer = this.players.find(p => p.id === userId);
     if (!leftPlayer) return;
 
@@ -158,8 +159,11 @@ class GameRoom {
     }
     if (this.temporarilyLeft && this.temporarilyLeft[userId]) {
       delete this.temporarilyLeft[userId];
-      this.log(`👋 ${this.getPlayerName(userId)} ወደ ጨዋታው ተመልሷል!`);
+      if (!this.eliminatedPlayers.has(userId)) {
+        this.log(`👋 ${this.getPlayerName(userId)} ወደ ጨዋታው ተመልሷል!`);
+      }
     }
+    if (this.eliminatedPlayers.has(userId)) return;
     // Restart turn timer if it's this player's turn (was paused on leave)
     if (this.status === 'PLAYING' && this.currentTurnPlayerId === userId && !this.turnTimer) {
       this.resetTurnTimer(this.onTurnTimeoutCallback);
@@ -198,11 +202,30 @@ class GameRoom {
   }
 
   checkTurnTimeout() {
-    // Don't fire timeout if the current turn player temporarily left (they get 60s leave timer instead)
+    if (this.status !== 'PLAYING') return false;
+    // Don't fire turn-timeout if current turn player temporarily left unless their 60s leave deadline also passed
     if (this.currentTurnPlayerId && this.temporarilyLeft && this.temporarilyLeft[this.currentTurnPlayerId]) {
+      const leftEntry = this.temporarilyLeft[this.currentTurnPlayerId];
+      if (leftEntry && leftEntry.deadline && Date.now() >= leftEntry.deadline) {
+        const timedOutId = this.currentTurnPlayerId;
+        const timedOutName = leftEntry.name || this.getPlayerName(timedOutId);
+        delete this.temporarilyLeft[timedOutId];
+        if (this.leaveTimeouts && this.leaveTimeouts[timedOutId]) {
+          clearTimeout(this.leaveTimeouts[timedOutId]);
+          delete this.leaveTimeouts[timedOutId];
+        }
+        const elimRes = this.eliminateOrFinish(
+          timedOutId,
+          'ABANDON_FORFEIT',
+          `❌ ${timedOutName} በ1 ደቂቃ ውስጥ ስላልተመለሰ ተሸንፏል!`
+        );
+        const cb = this.onLeaveTimeoutCallback || this.onTurnTimeoutCallback;
+        if (cb) cb(this, elimRes.winner || null, { id: timedOutId, name: timedOutName }, elimRes.gameFinished);
+        return true;
+      }
       return false;
     }
-    if (this.status === 'PLAYING' && this.turnDeadline && Date.now() >= this.turnDeadline) {
+    if (this.turnDeadline && Date.now() >= this.turnDeadline) {
       this.handleTurnTimeout(this.onTurnTimeoutCallback);
       return true;
     }
@@ -226,8 +249,15 @@ class GameRoom {
   }
 
   eliminateOrFinish(playerId, winReasonCode, logMsg) {
-    if (this.status !== 'PLAYING') return { gameFinished: false };
+    if (this.status !== 'PLAYING' || this.eliminatedPlayers.has(playerId)) return { gameFinished: false };
     this.eliminatedPlayers.add(playerId);
+    if (this.temporarilyLeft && this.temporarilyLeft[playerId]) {
+      delete this.temporarilyLeft[playerId];
+    }
+    if (this.leaveTimeouts && this.leaveTimeouts[playerId]) {
+      clearTimeout(this.leaveTimeouts[playerId]);
+      delete this.leaveTimeouts[playerId];
+    }
 
     if (this.mustMeld41PlayerId === playerId) {
       this.mustMeld41PlayerId = null;
@@ -259,14 +289,14 @@ class GameRoom {
     }
 
     this.log(`${logMsg} (ቀሪ ${active.length} ተጫዋቾች ይቀጥላሉ!)`);
-    if (this.currentTurnPlayerId === playerId) {
+    if (this.currentTurnPlayerId === playerId || this.eliminatedPlayers.has(this.currentTurnPlayerId)) {
       const nextP = this.getNextActivePlayer(playerId);
       if (nextP) {
         this.currentTurnPlayerId = nextP.id;
         this.turnState = 'AWAITING_DRAW';
       }
       this.resetPoke();
-      this.resetTurnTimer();
+      this.resetTurnTimer(this.onTurnTimeoutCallback);
     }
     return { gameFinished: false, eliminatedId: playerId };
   }
@@ -311,8 +341,8 @@ class GameRoom {
       this.pot = escrowResult.pot;
     }
 
-    // 108-Card 2-Deck Setup (cards will be dealt after Joiner calls Joker!)
-    this.deck = shuffleDeck(createConquerDeck(2));
+    // 54-card (2P) or 108-card 2-deck (3-4P) setup (cards will be dealt after Joiner calls Joker!)
+    this.deck = shuffleDeck(createConquerDeck(this.maxPlayers));
     for (const p of this.players) {
       this.hands[p.id] = [];
     }
@@ -414,8 +444,10 @@ class GameRoom {
     this.resetTurnTimer();
 
     const colorDesc = targetSuits.includes('♥') ? 'ቀይ (Red)' : 'ጥቁር (Black)';
-    this.log(`🃏 27 ካርታዎች ተከፋፈሉ (14 ለ${this.creator.name}፣ 13 ለ${this.joiner.name})።`);
-    this.log(`⭐ 28ኛዋ መቁረጫ ካርታ ተገለጸች፦ ${this.baseCard.rank}${this.baseCard.suit}!`);
+    const dealtTotal = this.players.reduce((sum, p) => sum + (this.hands[p.id] || []).length, 0);
+    const handSummary = this.players.map(p => `${(this.hands[p.id] || []).length} ለ${p.name}`).join('፣ ');
+    this.log(`🃏 ${dealtTotal} ካርታዎች ተከፋፈሉ (${handSummary})።`);
+    this.log(`⭐ ${dealtTotal + 1}ኛዋ መቁረጫ ካርታ ተገለጸች፦ ${this.baseCard.rank}${this.baseCard.suit}!`);
     this.log(`🎯 ${this.joiner.name} በጭፍን የመረጠው፦ "${choiceName}"!`);
     this.log(`👑 ዋና ጆከሮች፦ ${targetRank}${targetSuits[0]} እና ${targetRank}${targetSuits[1]} (${colorDesc})! 2ቱ ፕሪንትድ ጆከሮች ደግሞ ፎልስ ጆከር (False Joker) ናቸው!`);
     this.log(`👉 ${this.creator.name} 14 ካርታ ስላለው የመጀመሪያውን ካርታ በመጣል ጨዋታውን ይጀምራል!`);
@@ -590,15 +622,36 @@ class GameRoom {
       this.log(`🏆 ${this.winReason}`);
 
       const payout = walletManager.payoutWinner(this.roomId, playerId, { isDouble });
-      this.resetPoke();
-      this.clearTurnTimer();
+      this.clearAllTimers();
       return { success: true, isWin: true, isDouble, winner: playerId, payout };
     }
 
     // Finishing Conquer or Dube directly from hand (Rule 5 & 12) — allowed even without 41 on table!
     if (toGebi) {
       const hasAlreadyOpened = this.tableMelds[playerId] && this.tableMelds[playerId].length > 0;
-      const winValidation = validateConquerHand(melds, discardedCard, this.jokerRank, this.jokerCard, this.jokerSuits);
+      let verifiedMelds = null;
+      if (Array.isArray(melds) && melds.length > 0) {
+        const handMap = new Map(hand.map(c => [c.id, c]));
+        const seenIds = new Set();
+        let validOwnership = true;
+        verifiedMelds = melds.map(group => {
+          if (!Array.isArray(group)) { validOwnership = false; return []; }
+          return group.map(c => {
+            if (!c || !c.id || seenIds.has(c.id) || !handMap.has(c.id)) {
+              validOwnership = false;
+              return c;
+            }
+            seenIds.add(c.id);
+            return handMap.get(c.id);
+          });
+        });
+        if (!validOwnership) {
+          hand.splice(cardIndex, 0, discardedCard);
+          return { success: false, message: 'Cannot Conquer: Invalid or duplicate card in melds!' };
+        }
+      }
+
+      const winValidation = validateConquerHand(verifiedMelds, discardedCard, this.jokerRank, this.jokerCard, this.jokerSuits);
       const dubeResult = (!winValidation.valid && !hasAlreadyOpened && hand.length === 13)
         ? findDubeWin(hand, this.jokerRank, this.jokerSuits)
         : null;
@@ -615,8 +668,8 @@ class GameRoom {
       if (dubeResult) {
         this.tableMelds[playerId] = [dubeResult.tris, ...dubeResult.pairs];
         this.hands[playerId] = [];
-      } else if (Array.isArray(melds) && melds.length > 0) {
-        this.tableMelds[playerId] = melds.map(g => sortMeldCards(g, this.jokerRank, this.jokerSuits));
+      } else if (Array.isArray(verifiedMelds) && verifiedMelds.length > 0) {
+        this.tableMelds[playerId] = verifiedMelds.map(g => sortMeldCards(g, this.jokerRank, this.jokerSuits));
         this.hands[playerId] = [];
       }
 
@@ -641,8 +694,7 @@ class GameRoom {
       this.log(`🏆 ${this.winReason}`);
 
       const payout = walletManager.payoutWinner(this.roomId, playerId, { isDouble });
-      this.resetPoke();
-      this.clearTurnTimer();
+      this.clearAllTimers();
       return { success: true, isWin: true, isDube: !!dubeResult, isDouble, winner: playerId, payout };
     }
 
@@ -886,6 +938,7 @@ class GameRoom {
     if (this.pokeState.active) return { success: false, message: 'Poke timer is already active!' };
 
     const target = this.getOpponent(pokerId);
+    if (!target) return { success: false, message: 'No active opponent' };
     this.pokeState.active = true;
     this.pokeState.pokedBy = pokerId;
     this.pokeState.targetPlayerId = target.id;
@@ -894,17 +947,21 @@ class GameRoom {
     this.log(`⚠️ ${this.getPlayerName(pokerId)} POKED ${target.name}! 30 seconds to play or forfeit!`);
 
     this.pokeState.intervalId = setInterval(() => {
+      if (this.status !== 'PLAYING') {
+        this.resetPoke();
+        return;
+      }
       this.pokeState.secondsLeft--;
       if (this.pokeState.secondsLeft <= 0) {
-        // Player timed out! Poker wins automatically!
-        clearInterval(this.pokeState.intervalId);
-        this.status = 'FINISHED';
-        this.winner = pokerId;
-        this.winReason = `TIMEOUT WIN! ${target.name} did not play within 30 seconds after Poke.`;
-        this.log(`🏆 ${this.winReason}`);
-        const payout = walletManager.payoutWinner(this.roomId, pokerId);
-        this.clearTurnTimer();
-        if (onTimeoutCallback) onTimeoutCallback(this.winner, this.winReason, payout);
+        this.resetPoke();
+        const elimRes = this.eliminateOrFinish(
+          target.id,
+          'POKE_TIMEOUT',
+          `⏰ ${target.name} በ 30 ሰከንድ Poke ውስጥ ስላልተጫወተ ተሸንፏል!`
+        );
+        if (elimRes.gameFinished && onTimeoutCallback) {
+          onTimeoutCallback(this.winner, this.winReason, elimRes.payout);
+        }
       }
     }, 1000);
 
@@ -1086,6 +1143,11 @@ class GameRoom {
       groundEligibility = canDrawFromGround(myHand, groundCard, this.isFirstDiscard, this.jokerRank);
     }
 
+    const activeTurnDeadline = this.turnDeadline || (
+      this.currentTurnPlayerId && this.temporarilyLeft && this.temporarilyLeft[this.currentTurnPlayerId]
+        ? this.temporarilyLeft[this.currentTurnPlayerId].deadline
+        : null
+    );
     return {
       roomId: this.roomId,
       status: this.status,
@@ -1123,8 +1185,8 @@ class GameRoom {
       isFirstDiscard: this.isFirstDiscard,
       currentTurnPlayerId: this.currentTurnPlayerId,
       turnState: this.turnState,
-      turnDeadline: this.turnDeadline,
-      turnSecondsLeft: this.turnDeadline ? Math.max(0, Math.round((this.turnDeadline - Date.now()) / 1000)) : 60,
+      turnDeadline: activeTurnDeadline,
+      turnSecondsLeft: activeTurnDeadline ? Math.max(0, Math.round((activeTurnDeadline - Date.now()) / 1000)) : 60,
       myHand: myHand,
       opponentHandCount: opponentHandCount,
       opponentHand: undefined,

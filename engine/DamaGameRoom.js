@@ -460,7 +460,6 @@ class DamaGameRoom {
     this.board[r][c] = null;
     this.noProgressMoves = 0;
     this.kingVsKingMoves = 0;
-    this.moveCount = 0;
     this.positionHistory = {};
     const playerName = (this.players.find(p => p.id === playerId) || {}).name || 'Player';
     this.log(`🖐️ ${playerName} እፈታ ብሎ ጠጠር አነሳ!`);

@@ -42,7 +42,7 @@ class DepositManager {
       if (!error) {
         this.hasSupabaseTable = true;
         // Optionally load latest from Supabase
-        const { data: remote } = await supabase.from('deposits').select('*').order('created_at', { ascending: false }).limit(200);
+        const { data: remote } = await supabase.from('deposits').select('*').order('created_at', { ascending: false }).limit(1000);
         if (remote && remote.length > 0) {
           const map = new Map();
           // Keep local first, merge remote

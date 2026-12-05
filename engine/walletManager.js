@@ -7,6 +7,7 @@ const path = require('path');
 const { supabase } = require('./supabaseClient');
 
 const USERS_FILE = path.join(__dirname, '..', 'data', 'users.json');
+const REVENUE_FILE = path.join(__dirname, '..', 'data', 'revenue.json');
 
 function hashPassword(password) {
   if (!password) return '';
@@ -20,11 +21,13 @@ class WalletManager {
     // Escrow pots by roomId: { roomId: { amount, players: [] } }
     this.escrows = new Map();
     this.usersList = [];
+    this.revenueLogs = [];
     this._saveQueues = new Map();
     this._pendingSaves = new Map();
     this._dirtyUsers = new Set();
     this._supabaseLoadedSuccess = false;
     this._loadUsersFromFile();
+    this._loadRevenueFromFile();
     this.readyPromise = this._loadAllFromSupabase();
   }
 
@@ -46,8 +49,10 @@ class WalletManager {
         if (!r || !r.id || this._isBot(r.id)) continue;
         const existing = this.wallets.get(r.id);
         if (existing) {
-          existing.balance = Number(r.balance ?? existing.balance ?? 0);
-          existing.locked = Number(r.locked ?? existing.locked ?? 0);
+          if (this._canOverwriteFromDb(r.id)) {
+            existing.balance = Number(r.balance ?? existing.balance ?? 0);
+            existing.locked = Number(r.locked ?? existing.locked ?? 0);
+          }
           if (r.name && !this._isGenericName(r.name)) existing.name = r.name;
           if (r.phone) existing.phone = r.phone;
         } else {
@@ -291,14 +296,16 @@ class WalletManager {
       throw new Error('የተሳሳተ የይለፍ ቃል (Incorrect password)! እባክዎ እንደገና ይሞክሩ');
     }
 
-    // Cache wallet
+    // Cache wallet (never overwrite live in-memory balance if user has an active escrow or unsaved write)
+    await this._flushPendingSaves(user.id);
     const existingLive = this.wallets.get(user.id);
+    const keepLive = !!(existingLive && !this._canOverwriteFromDb(user.id));
     const wallet = {
       id: user.id,
       name: user.name,
       phone: user.phone,
-      balance: (existingLive && this.hasActiveEscrow(user.id)) ? existingLive.balance : (user.balance !== undefined ? user.balance : 0),
-      locked: (existingLive && this.hasActiveEscrow(user.id)) ? existingLive.locked : (user.locked || 0),
+      balance: keepLive ? existingLive.balance : (user.balance !== undefined ? user.balance : 0),
+      locked: keepLive ? existingLive.locked : (user.locked || 0),
       transactions: existingLive ? existingLive.transactions : []
     };
     this.wallets.set(user.id, wallet);
@@ -451,14 +458,24 @@ class WalletManager {
       }
 
       if (userByPhone) {
-        const wallet = {
+        await this._flushPendingSaves(userByPhone.id);
+        const existingLive = this.wallets.get(userByPhone.id);
+        const keepLive = !!(existingLive && !this._canOverwriteFromDb(userByPhone.id));
+        const wallet = existingLive || {
           id: userByPhone.id,
-          name: (name && !this._isGenericName(name)) ? name : (this._isGenericName(userByPhone.name) ? '' : userByPhone.name),
-          phone: userByPhone.phone,
-          balance: userByPhone.balance,
-          locked: userByPhone.locked,
+          name: '',
+          phone: userByPhone.phone || '',
+          balance: 0,
+          locked: 0,
           transactions: []
         };
+        wallet.id = userByPhone.id;
+        wallet.name = (name && !this._isGenericName(name)) ? name : (this._isGenericName(userByPhone.name) ? (wallet.name || '') : userByPhone.name);
+        wallet.phone = userByPhone.phone || wallet.phone || '';
+        if (!keepLive) {
+          wallet.balance = Number(userByPhone.balance ?? 0);
+          wallet.locked = Number(userByPhone.locked ?? 0);
+        }
         this.wallets.set(wallet.id, wallet);
         if (userId && userId !== wallet.id) {
           this.wallets.set(userId, wallet);
@@ -738,11 +755,13 @@ class WalletManager {
   }
 
   deposit(userId, amount) {
+    const cleanAmt = Math.round(Number(amount) || 0);
     const wallet = this.getWallet(userId);
-    wallet.balance += amount;
+    if (cleanAmt <= 0) return wallet;
+    wallet.balance += cleanAmt;
     wallet.transactions.push({
       type: 'DEPOSIT',
-      amount,
+      amount: cleanAmt,
       date: new Date().toISOString()
     });
     // Persist
@@ -750,19 +769,20 @@ class WalletManager {
     supabase.from('transactions').insert({
       user_id: userId,
       type: 'DEPOSIT',
-      amount,
-      description: `Deposit ${amount} ETB`
+      amount: cleanAmt,
+      description: `Deposit ${cleanAmt} ETB`
     }).then(() => { }).catch(() => { });
     return wallet;
   }
 
   withdraw(userId, amount, options = {}) {
+    const cleanAmt = Math.round(Number(amount) || 0);
     const wallet = this.getWallet(userId);
-    if (wallet.balance < amount) return { success: false, message: 'Insufficient balance' };
-    wallet.balance -= amount;
+    if (cleanAmt <= 0 || wallet.balance < cleanAmt) return { success: false, message: 'Insufficient balance' };
+    wallet.balance -= cleanAmt;
     wallet.transactions.push({
       type: (options && options.adminNote) ? 'ADMIN_DEBIT' : 'WITHDRAW',
-      amount,
+      amount: cleanAmt,
       date: new Date().toISOString()
     });
     this._saveBalanceToDb(userId);
@@ -770,10 +790,10 @@ class WalletManager {
       supabase.from('transactions').insert({
         user_id: userId,
         type: (options && options.adminNote) ? 'ADMIN_DEBIT' : 'WITHDRAW',
-        amount: -amount,
+        amount: -cleanAmt,
         description: (options && options.adminNote)
-          ? `Admin debit ${amount} ETB: ${String(options.adminNote).trim()}`
-          : `Withdraw ${amount} ETB`
+          ? `Admin debit ${cleanAmt} ETB: ${String(options.adminNote).trim()}`
+          : `Withdraw ${cleanAmt} ETB`
       }).then(() => { }).catch(() => { });
     }
     return { success: true, wallet };
@@ -794,38 +814,40 @@ class WalletManager {
   }
 
   completeWithdraw(userId, amount, method = 'telebirr', accountNumber = '') {
+    const cleanAmt = Math.round(Number(amount) || 0);
     const wallet = this.getWallet(userId);
-    wallet.locked = Math.max(0, (wallet.locked || 0) - amount);
+    wallet.locked = Math.max(0, (wallet.locked || 0) - cleanAmt);
     wallet.transactions.push({
       type: 'WITHDRAW',
-      amount,
+      amount: cleanAmt,
       date: new Date().toISOString()
     });
     this._saveBalanceToDb(userId);
     supabase.from('transactions').insert({
       user_id: userId,
       type: 'WITHDRAW',
-      amount: -amount,
-      description: `Withdraw ${amount} ETB (${method}: ${accountNumber})`
+      amount: -cleanAmt,
+      description: `Withdraw ${cleanAmt} ETB (${method}: ${accountNumber})`
     }).then(() => { }).catch(() => { });
     return wallet;
   }
 
   refundWithdraw(userId, amount) {
+    const cleanAmt = Math.round(Number(amount) || 0);
     const wallet = this.getWallet(userId);
-    wallet.locked = Math.max(0, (wallet.locked || 0) - amount);
-    wallet.balance += amount;
+    wallet.locked = Math.max(0, (wallet.locked || 0) - cleanAmt);
+    wallet.balance += cleanAmt;
     wallet.transactions.push({
       type: 'WITHDRAW_REFUND',
-      amount,
+      amount: cleanAmt,
       date: new Date().toISOString()
     });
     this._saveBalanceToDb(userId);
     supabase.from('transactions').insert({
       user_id: userId,
       type: 'WITHDRAW_REFUND',
-      amount,
-      description: `Withdraw Refund ${amount} ETB`
+      amount: cleanAmt,
+      description: `Withdraw Refund ${cleanAmt} ETB`
     }).then(() => { }).catch(() => { });
     return wallet;
   }
@@ -835,16 +857,20 @@ class WalletManager {
       return { success: false, message: 'Escrow already locked for this room' };
     }
     let playerIds = [];
-    let stake = stakeAmount;
+    let stake = Math.round(Number(stakeAmount) || 0);
     let opts = options;
     if (Array.isArray(player1Id)) {
       playerIds = player1Id;
-      stake = player2Id;
+      stake = Math.round(Number(player2Id) || 0);
       opts = (typeof stakeAmount === 'object' && stakeAmount !== null) ? stakeAmount : options;
     } else if (Array.isArray(player2Id)) {
       playerIds = [player1Id, ...player2Id];
     } else {
       playerIds = [player1Id, player2Id];
+    }
+
+    if (!Number.isInteger(stake) || stake <= 0) {
+      return { success: false, message: 'Invalid stake amount' };
     }
 
     const lockMultiplier = (opts && opts.lockMultiplier === 2) ? 2 : 1;
@@ -972,6 +998,16 @@ class WalletManager {
         description: `Won ${netWin} ETB (pot: ${effectivePot}, rake: ${platformRake}${isDouble ? ', DOUBLE' : ''})`
       }).then(() => { }).catch(() => { });
     }
+    const hasRealPlayer = playerIds.some(pid => !this._isBot(pid));
+    if (hasRealPlayer && platformRake > 0) {
+      const gameType = this._detectGameType(roomId, '');
+      this._recordPlatformCommission({
+        roomId,
+        amount: platformRake,
+        feeType: 'RAKE',
+        description: `13% Rake (${gameType}): ${platformRake} ETB (pot: ${effectivePot}${isDouble ? ', DOUBLE' : ''})`
+      });
+    }
 
     return { winnerWallet, netWin, rake: platformRake, effectivePot, isDouble, refundPerPlayer };
   }
@@ -1037,8 +1073,19 @@ class WalletManager {
       }
     }
 
+    const realMontePlayers = playerIds.filter(pid => !this._isBot(pid)).length;
+    const totalMonteFee = feePerPlayer * realMontePlayers;
+    if (totalMonteFee > 0) {
+      this._recordPlatformCommission({
+        roomId,
+        amount: totalMonteFee,
+        feeType: 'MONTE',
+        description: `Monte 5% fee: ${totalMonteFee} ETB (${realMontePlayers} players x ${feePerPlayer} ETB)`
+      });
+    }
+
     this.escrows.delete(roomId);
-    return { feePerPlayer, refundPerPlayer, stakeAmount: escrow.stakeAmount };
+    return { feePerPlayer, refundPerPlayer, stakeAmount: escrow.stakeAmount, totalMonteFee };
   }
 
   // On server boot (when no games are active in RAM), refund any orphaned game escrow still stuck in `locked`
@@ -1056,6 +1103,7 @@ class WalletManager {
     let recoveredUsers = 0;
     for (const [userId, wallet] of this.wallets.entries()) {
       if (this._isBot(userId)) continue;
+      if (this.hasActiveEscrow(userId)) continue;
       const locked = Number(wallet.locked) || 0;
       if (locked <= 0) continue;
       const expectedWdLock = pendingWdByUser.get(userId) || 0;
@@ -1151,6 +1199,277 @@ class WalletManager {
       const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
       return tb - ta;
     });
+  }
+
+  _loadRevenueFromFile() {
+    try {
+      if (fs.existsSync(REVENUE_FILE)) {
+        const raw = fs.readFileSync(REVENUE_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        this.revenueLogs = Array.isArray(parsed) ? parsed : [];
+      }
+    } catch (e) {
+      this.revenueLogs = [];
+    }
+  }
+
+  _saveRevenueToFile() {
+    try {
+      const dir = path.dirname(REVENUE_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(REVENUE_FILE, JSON.stringify(this.revenueLogs.slice(0, 500), null, 2), 'utf8');
+    } catch (e) { }
+  }
+
+  _detectGameType(roomId = '', description = '') {
+    const rid = String(roomId || '').toLowerCase();
+    const desc = String(description || '').toLowerCase();
+    if (rid.startsWith('seka_') || desc.includes('monte') || desc.includes('(seka)')) return 'SEKA';
+    if (rid.startsWith('dama_') || desc.includes('(dama)')) return 'DAMA';
+    return 'CONQUER';
+  }
+
+  _toEatDate(tsInput) {
+    const ms = new Date(tsInput).getTime();
+    if (!Number.isFinite(ms)) return 'Unknown';
+    return new Date(ms + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  }
+
+  _recordPlatformCommission({ roomId = null, amount = 0, feeType = 'RAKE', description = '' }) {
+    const cleanAmt = Math.round(Number(amount) || 0);
+    if (cleanAmt <= 0) return;
+    const nowIso = new Date().toISOString();
+    const gameType = this._detectGameType(roomId, description);
+    const entry = {
+      id: `rev_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
+      roomId: roomId || null,
+      amount: cleanAmt,
+      feeType,
+      gameType,
+      description,
+      createdAt: nowIso
+    };
+    this.revenueLogs.unshift(entry);
+    if (this.revenueLogs.length > 500) this.revenueLogs = this.revenueLogs.slice(0, 500);
+    this._saveRevenueToFile();
+
+    supabase.from('transactions').insert({
+      user_id: 'PLATFORM',
+      type: 'PLATFORM_RAKE',
+      amount: cleanAmt,
+      room_id: roomId || null,
+      description: description || `${feeType}: ${cleanAmt} ETB`
+    }).then(() => { }).catch(() => { });
+  }
+
+  async getAdminRevenueReport() {
+    const dbRows = [];
+    try {
+      const pageSize = 1000;
+      for (let page = 0; page < 5; page++) {
+        const from = page * pageSize;
+        const to = from + pageSize - 1;
+        const { data, error } = await supabase
+          .from('transactions')
+          .select('id, user_id, type, amount, room_id, description, created_at')
+          .in('type', ['PLATFORM_RAKE', 'GAME_WIN', 'MONTE_REFUND'])
+          .order('created_at', { ascending: false })
+          .range(from, to);
+        if (error || !Array.isArray(data) || data.length === 0) break;
+        dbRows.push(...data);
+        if (data.length < pageSize) break;
+      }
+    } catch (e) { }
+
+    const entries = [];
+    const explicitTimestampsByRoom = new Map();
+    const backfillWinTimestampsByRoom = new Map();
+    const monteBackfillByRoomDay = new Map();
+
+    const addTimestamp = (map, rid, iso) => {
+      if (!rid) return;
+      const ms = new Date(iso).getTime();
+      if (!Number.isFinite(ms)) return;
+      const list = map.get(rid) || [];
+      list.push(ms);
+      map.set(rid, list);
+    };
+    const hasNearbyTimestamp = (map, rid, iso, windowMs) => {
+      if (!rid || !map.has(rid)) return false;
+      const ms = new Date(iso).getTime();
+      if (!Number.isFinite(ms)) return false;
+      return map.get(rid).some(t => Math.abs(t - ms) <= windowMs);
+    };
+
+    // 1. Explicit PLATFORM_RAKE records (authoritative)
+    for (const r of dbRows) {
+      if (r.type !== 'PLATFORM_RAKE') continue;
+      const amt = Math.round(Number(r.amount) || 0);
+      if (amt <= 0) continue;
+      const rid = r.room_id ? String(r.room_id) : '';
+      const createdIso = r.created_at || new Date().toISOString();
+      if (rid) addTimestamp(explicitTimestampsByRoom, rid, createdIso);
+      const desc = r.description || '';
+      const isMonte = desc.toLowerCase().includes('monte');
+      entries.push({
+        roomId: rid || `tx_${r.id}`,
+        amount: amt,
+        feeType: isMonte ? 'MONTE' : 'RAKE',
+        gameType: this._detectGameType(rid, desc),
+        description: desc,
+        createdAt: createdIso
+      });
+    }
+
+    // 2. Historical backfill from GAME_WIN and MONTE_REFUND rows before PLATFORM_RAKE existed
+    for (const r of dbRows) {
+      const createdIso = r.created_at || new Date().toISOString();
+      if (r.type === 'GAME_WIN') {
+        const rid = r.room_id ? String(r.room_id) : '';
+        if (rid && (hasNearbyTimestamp(explicitTimestampsByRoom, rid, createdIso, 120000) ||
+                    hasNearbyTimestamp(backfillWinTimestampsByRoom, rid, createdIso, 60000))) {
+          continue;
+        }
+        const m = String(r.description || '').match(/rake:\s*([\d.]+)/i);
+        const rakeAmt = m ? Math.round(Number(m[1]) || 0) : 0;
+        if (rakeAmt <= 0) continue;
+        if (rid) addTimestamp(backfillWinTimestampsByRoom, rid, createdIso);
+        entries.push({
+          roomId: rid || `tx_${r.id}`,
+          amount: rakeAmt,
+          feeType: 'RAKE',
+          gameType: this._detectGameType(rid, r.description),
+          description: r.description || `13% Rake: ${rakeAmt} ETB`,
+          createdAt: createdIso
+        });
+      } else if (r.type === 'MONTE_REFUND') {
+        const rid = r.room_id ? String(r.room_id) : `tx_${r.id}`;
+        if (r.room_id && hasNearbyTimestamp(explicitTimestampsByRoom, String(r.room_id), createdIso, 120000)) continue;
+        const m = String(r.description || '').match(/5%\s*fee:\s*([\d.]+)\s*ETB/i);
+        const feeAmt = m ? Math.round(Number(m[1]) || 0) : 0;
+        if (feeAmt <= 0) continue;
+        const dayGroupKey = `${rid}:${this._toEatDate(createdIso)}`;
+        const cur = monteBackfillByRoomDay.get(dayGroupKey) || {
+          roomId: rid,
+          amount: 0,
+          feeType: 'MONTE',
+          gameType: this._detectGameType(rid, r.description),
+          players: 0,
+          description: '',
+          createdAt: createdIso
+        };
+        cur.amount += feeAmt;
+        cur.players += 1;
+        cur.description = `Monte 5% fee: ${cur.amount} ETB (${cur.players} players)`;
+        monteBackfillByRoomDay.set(dayGroupKey, cur);
+      }
+    }
+    for (const mEntry of monteBackfillByRoomDay.values()) {
+      entries.push(mEntry);
+    }
+
+    // 3. Merge local revenueLogs fallback for any entries not yet persisted to Supabase
+    const seenRoomDays = new Set(entries.map(e => `${String(e.roomId || '')}:${this._toEatDate(e.createdAt)}`));
+    for (const localEntry of (this.revenueLogs || [])) {
+      if (!localEntry || (Number(localEntry.amount) || 0) <= 0) continue;
+      const rid = localEntry.roomId ? String(localEntry.roomId) : '';
+      const createdIso = localEntry.createdAt || new Date().toISOString();
+      const rdKey = `${rid}:${this._toEatDate(createdIso)}`;
+      if (rid && seenRoomDays.has(rdKey)) continue;
+      if (rid) seenRoomDays.add(rdKey);
+      entries.push({
+        roomId: rid || localEntry.id,
+        amount: Math.round(Number(localEntry.amount) || 0),
+        feeType: localEntry.feeType || 'RAKE',
+        gameType: localEntry.gameType || this._detectGameType(rid, localEntry.description),
+        description: localEntry.description || '',
+        createdAt: createdIso
+      });
+    }
+
+    entries.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const nowMs = Date.now();
+    const todayDate = this._toEatDate(nowMs);
+    const yesterdayDate = this._toEatDate(nowMs - 24 * 60 * 60 * 1000);
+    const monthPrefix = todayDate.slice(0, 7);
+
+    let totalRevenue = 0;
+    let totalGames = 0;
+    let todayRevenue = 0;
+    let todayGames = 0;
+    let yesterdayRevenue = 0;
+    let yesterdayGames = 0;
+    let monthRevenue = 0;
+    let monthGames = 0;
+    const bySource = { rake: 0, monte: 0 };
+    const byGame = { CONQUER: 0, SEKA: 0, DAMA: 0 };
+    const dailyMap = new Map();
+
+    for (const e of entries) {
+      const amt = e.amount || 0;
+      const dayKey = this._toEatDate(e.createdAt);
+      totalRevenue += amt;
+      totalGames += 1;
+
+      if (e.feeType === 'MONTE') bySource.monte += amt;
+      else bySource.rake += amt;
+
+      if (e.gameType === 'SEKA') byGame.SEKA += amt;
+      else if (e.gameType === 'DAMA') byGame.DAMA += amt;
+      else byGame.CONQUER += amt;
+
+      if (dayKey === todayDate) {
+        todayRevenue += amt;
+        todayGames += 1;
+      } else if (dayKey === yesterdayDate) {
+        yesterdayRevenue += amt;
+        yesterdayGames += 1;
+      }
+      if (dayKey.startsWith(monthPrefix)) {
+        monthRevenue += amt;
+        monthGames += 1;
+      }
+
+      let dayBucket = dailyMap.get(dayKey);
+      if (!dayBucket) {
+        dayBucket = {
+          date: dayKey,
+          gamesCount: 0,
+          rakeAmount: 0,
+          monteAmount: 0,
+          totalAmount: 0,
+          byGame: { CONQUER: 0, SEKA: 0, DAMA: 0 }
+        };
+        dailyMap.set(dayKey, dayBucket);
+      }
+      dayBucket.gamesCount += 1;
+      dayBucket.totalAmount += amt;
+      if (e.feeType === 'MONTE') dayBucket.monteAmount += amt;
+      else dayBucket.rakeAmount += amt;
+      if (e.gameType === 'SEKA') dayBucket.byGame.SEKA += amt;
+      else if (e.gameType === 'DAMA') dayBucket.byGame.DAMA += amt;
+      else dayBucket.byGame.CONQUER += amt;
+    }
+
+    const daily = Array.from(dailyMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+
+    return {
+      todayDate,
+      yesterdayDate,
+      totalRevenue,
+      totalGames,
+      todayRevenue,
+      todayGames,
+      yesterdayRevenue,
+      yesterdayGames,
+      monthRevenue,
+      monthGames,
+      bySource,
+      byGame,
+      daily,
+      recent: entries.slice(0, 60)
+    };
   }
 }
 

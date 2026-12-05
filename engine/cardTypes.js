@@ -40,55 +40,58 @@ const RANK_ORDER = {
   'K': 13
 };
 
-// 54-Card Deck for 2 Players: 52 standard cards (26 Black, 26 Red) + 2 Printed False Jokers = 54 cards
+// 54-Card Deck for 2 Players (1x54); 108-Card 2-Deck setup for 3-4 Players (2x54)
 function createConquerDeck(playerCount = 2) {
+  const numDecks = Number(playerCount) >= 3 ? 2 : 1;
   const deck = [];
   let id = 1;
 
-  // 52 standard cards (4 suits * 13 ranks)
-  for (const suit of SUITS) {
-    for (const rank of RANKS) {
-      deck.push({
-        id: `card_${suit}_${rank}_${id++}`,
-        suit,
-        rank,
-        suitName: SUIT_NAMES[suit],
-        color: SUIT_COLORS[suit],
-        pointValue: getCardPointValue(rank),
-        isJoker: false,
-        isBase: false,
-        isFalseJoker: false
-      });
+  for (let d = 0; d < numDecks; d++) {
+    // 52 standard cards (4 suits * 13 ranks)
+    for (const suit of SUITS) {
+      for (const rank of RANKS) {
+        deck.push({
+          id: `card_${suit}_${rank}_${id++}`,
+          suit,
+          rank,
+          suitName: SUIT_NAMES[suit],
+          color: SUIT_COLORS[suit],
+          pointValue: getCardPointValue(rank),
+          isJoker: false,
+          isBase: false,
+          isFalseJoker: false
+        });
+      }
     }
+
+    // 2 Printed False Jokers (1 Black, 1 Red) per deck
+    // Rule: False Joker is NOT a wild joker! It only substitutes for the designated cut rank!
+    deck.push({
+      id: `card_false_joker_1_${id++}`,
+      suit: '🃏',
+      rank: 'FALSE',
+      suitName: 'joker',
+      color: 'black',
+      pointValue: 0,
+      isJoker: false,
+      isBase: false,
+      isFalseJoker: true
+    });
+
+    deck.push({
+      id: `card_false_joker_2_${id++}`,
+      suit: '🃏',
+      rank: 'FALSE',
+      suitName: 'joker',
+      color: 'red',
+      pointValue: 0,
+      isJoker: false,
+      isBase: false,
+      isFalseJoker: true
+    });
   }
 
-  // 2 Printed False Jokers (1 Black, 1 Red) = Exactly 54 cards
-  // Rule: False Joker is NOT a wild joker! It only substitutes for the designated cut rank!
-  deck.push({
-    id: `card_false_joker_1_${id++}`,
-    suit: '🃏',
-    rank: 'FALSE',
-    suitName: 'joker',
-    color: 'black',
-    pointValue: 0,
-    isJoker: false,
-    isBase: false,
-    isFalseJoker: true
-  });
-
-  deck.push({
-    id: `card_false_joker_2_${id++}`,
-    suit: '🃏',
-    rank: 'FALSE',
-    suitName: 'joker',
-    color: 'red',
-    pointValue: 0,
-    isJoker: false,
-    isBase: false,
-    isFalseJoker: true
-  });
-
-  return deck; // 54 cards total!
+  return deck; // 54 cards (2P) or 108 cards (3-4P)
 }
 
 // Fisher-Yates Shuffle

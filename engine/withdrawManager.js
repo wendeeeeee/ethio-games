@@ -71,7 +71,7 @@ class WithdrawManager {
         .from('withdrawals')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(200);
+        .limit(1000);
       if (!error) {
         this.hasSupabaseTable = true;
         if (remote && remote.length > 0) {
@@ -108,7 +108,7 @@ class WithdrawManager {
         .select('*')
         .eq('type', 'WITHDRAW_REQ')
         .order('created_at', { ascending: false })
-        .limit(200);
+        .limit(1000);
       if (!txErr && Array.isArray(txRows) && txRows.length > 0) {
         txRows.forEach(t => {
           if (!t.room_id) return;
@@ -240,7 +240,7 @@ class WithdrawManager {
     return this.withdrawals.filter(w => w.userId === userId).slice(0, 10);
   }
 
-  getAllWithdrawals(limit = 150) {
+  getAllWithdrawals(limit = 1000) {
     return this.withdrawals.slice(0, limit);
   }
 

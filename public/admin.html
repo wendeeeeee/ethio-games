@@ -238,55 +238,56 @@
     .deposit-list {
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 8px;
     }
 
     .deposit-card {
       background: #1e293b;
       border: 1px solid #334155;
-      border-radius: 16px;
-      padding: 18px;
+      border-radius: 12px;
+      padding: 10px 12px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 7px;
       transition: transform 0.2s, border-color 0.2s;
     }
 
     .deposit-card.pending {
-      border-left: 5px solid #f59e0b;
+      border-left: 4px solid #f59e0b;
     }
 
     .deposit-card.approved {
-      border-left: 5px solid #10b981;
+      border-left: 4px solid #10b981;
       opacity: 0.85;
     }
 
     .deposit-card.rejected {
-      border-left: 5px solid #ef4444;
+      border-left: 4px solid #ef4444;
       opacity: 0.65;
     }
 
     .card-top {
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
-      gap: 10px;
+      align-items: center;
+      gap: 8px;
     }
 
     .card-user-info {
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 1px;
+      min-width: 0;
     }
 
     .user-name {
-      font-size: 17px;
+      font-size: 13.5px;
       font-weight: 800;
       color: #f8fafc;
     }
 
     .user-phone {
-      font-size: 13px;
+      font-size: 11.5px;
       color: #94a3b8;
       font-family: monospace;
     }
@@ -295,26 +296,27 @@
       background: rgba(245, 158, 11, 0.15);
       border: 1px solid rgba(245, 158, 11, 0.3);
       color: #fbbf24;
-      padding: 6px 14px;
-      border-radius: 10px;
-      font-size: 18px;
+      padding: 3px 9px;
+      border-radius: 8px;
+      font-size: 14px;
       font-weight: 900;
+      white-space: nowrap;
     }
 
     .card-txn-row {
       background: #0f172a;
       border: 1px solid #334155;
-      border-radius: 10px;
-      padding: 10px 14px;
+      border-radius: 8px;
+      padding: 6px 10px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
 
     .txn-text {
       font-family: monospace;
-      font-size: 14px;
+      font-size: 12px;
       font-weight: 700;
       color: #38bdf8;
       word-break: break-all;
@@ -324,9 +326,9 @@
       background: #334155;
       border: none;
       color: #cbd5e1;
-      padding: 5px 10px;
+      padding: 3px 8px;
       border-radius: 6px;
-      font-size: 12px;
+      font-size: 11px;
       cursor: pointer;
       white-space: nowrap;
     }
@@ -338,14 +340,14 @@
     .card-meta {
       display: flex;
       justify-content: space-between;
-      font-size: 12px;
+      font-size: 11px;
       color: #64748b;
     }
 
     .card-actions {
       display: flex;
-      gap: 10px;
-      margin-top: 4px;
+      gap: 8px;
+      margin-top: 2px;
     }
 
     .btn-approve {
@@ -353,15 +355,15 @@
       background: #10b981;
       color: #fff;
       border: none;
-      padding: 12px;
-      border-radius: 10px;
-      font-size: 14px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 12px;
       font-weight: 800;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 5px;
       transition: background 0.2s;
     }
 
@@ -374,15 +376,15 @@
       background: #334155;
       color: #ef4444;
       border: 1px solid rgba(239, 68, 68, 0.4);
-      padding: 12px;
-      border-radius: 10px;
-      font-size: 14px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 12px;
       font-weight: 700;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 5px;
       transition: background 0.2s;
     }
 
@@ -483,38 +485,37 @@
       }
 
       .deposit-card {
-        padding: 14px 12px;
-        gap: 10px;
+        padding: 9px 10px;
+        gap: 6px;
       }
 
       .user-name {
-        font-size: 15px;
+        font-size: 13px;
       }
 
       .amount-badge {
-        font-size: 15px;
-        padding: 5px 10px;
+        font-size: 13px;
+        padding: 3px 8px;
       }
 
       .card-txn-row {
-        padding: 8px 10px;
+        padding: 5px 8px;
         flex-wrap: wrap;
       }
 
       .txn-text {
-        font-size: 12px;
+        font-size: 11.5px;
       }
 
       .card-actions {
-        flex-direction: column;
-        gap: 8px;
+        flex-direction: row;
+        gap: 6px;
       }
 
       .btn-approve,
       .btn-reject {
-        width: 100%;
-        padding: 10px;
-        font-size: 13px;
+        padding: 7px 8px;
+        font-size: 12px;
       }
 
       .auth-card {
@@ -614,6 +615,9 @@
       <button class="tab-btn" data-tab="live" id="tabLiveBtn">
         🎮 እየተጫወቱ ያሉ <span class="tab-badge" id="liveBadge" style="display:none; background: #3b82f6;">0</span>
       </button>
+      <button class="tab-btn" data-tab="revenue" id="tabRevenueBtn">
+        💰 System Revenue
+      </button>
     </div>
 
     <!-- Deposit List (Pending & History) -->
@@ -676,6 +680,48 @@
         </div>
       </div>
     </div>
+
+    <!-- System Commission / Revenue Panel -->
+    <div id="revenuePanel" style="display: none; flex-direction: column; gap: 14px;">
+      <div
+        style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 14px 16px;">
+        <div>
+          <div style="font-weight: 800; font-size: 15px; color: #f8fafc;">💰 System Revenue</div>
+          <div id="revenueSummarySubtitle" style="font-size: 12px; color: #94a3b8; margin-top: 2px;">በኢትዮጵያ ሰዓት (EAT) በየቀኑ የተቆረጠ ጠቅላላ ገቢ</div>
+        </div>
+        <button id="refreshRevenueBtn"
+          style="background: #334155; border: none; color: #cbd5e1; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;">🔄 Refresh</button>
+      </div>
+
+      <div id="revenueOverviewGrid"
+        style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px;">
+        <div class="stat-card">
+          <span class="stat-label">የዛሬ ገቢ (Today)</span>
+          <span class="stat-val approved" id="revTodayVal">0 ETB</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">የትላንት ገቢ (Yesterday)</span>
+          <span class="stat-val" id="revYesterdayVal">0 ETB</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">የዚህ ወር ገቢ (Month)</span>
+          <span class="stat-val" style="color: #60a5fa;" id="revMonthVal">0 ETB</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">ጠቅላላ የሲስተም ገቢ (Total)</span>
+          <span class="stat-val approved" id="revTotalVal">0 ETB</span>
+        </div>
+      </div>
+
+      <div style="background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 14px 16px;">
+        <div style="font-weight: 800; font-size: 14px; color: #f8fafc; margin-bottom: 10px;">📅 በየቀኑ የተሰራ ጠቅላላ ገቢ (Daily Totals)</div>
+        <div id="revenueDailyContainer" style="display: flex; flex-direction: column; gap: 8px;">
+          <div class="empty-state" style="padding: 20px;">
+            <div class="empty-text">በመጫን ላይ...</div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="toast"></div>
@@ -691,7 +737,32 @@
     let adminKey = localStorage.getItem('conquer_admin_key') || '';
     let currentTab = 'pending';
     let depositsData = [];
+    let depositsPage = 1;
+    let withdrawalsPage = 1;
+    let revenuePage = 1;
+    let latestRevenueData = null;
+    const ADMIN_PAGE_SIZE = 10;
     const socket = io();
+
+    function appendPaginationBar(container, currentPage, totalPages, totalItems, onPageChange) {
+      if (!container || totalPages <= 1) return;
+      const nav = document.createElement('div');
+      nav.style.cssText = 'display:flex; justify-content:center; align-items:center; gap:10px; padding:12px 4px 4px; flex-wrap:wrap;';
+      nav.innerHTML = `
+        <button type="button" data-page-dir="prev" ${currentPage <= 1 ? 'disabled' : ''} style="padding: 7px 14px; border-radius: 8px; border: 1px solid #334155; background: ${currentPage <= 1 ? '#0f172a' : '#334155'}; color: ${currentPage <= 1 ? '#475569' : '#f8fafc'}; cursor: ${currentPage <= 1 ? 'not-allowed' : 'pointer'}; font-weight: 700; font-size: 12px;">← ቀዳሚ (Prev)</button>
+        <span style="font-size: 13px; color: #cbd5e1; font-weight: 700;">ገጽ ${currentPage} / ${totalPages} (${totalItems})</span>
+        <button type="button" data-page-dir="next" ${currentPage >= totalPages ? 'disabled' : ''} style="padding: 7px 14px; border-radius: 8px; border: 1px solid #334155; background: ${currentPage >= totalPages ? '#0f172a' : '#334155'}; color: ${currentPage >= totalPages ? '#475569' : '#f8fafc'}; cursor: ${currentPage >= totalPages ? 'not-allowed' : 'pointer'}; font-weight: 700; font-size: 12px;">ቀጣይ (Next) →</button>
+      `;
+      const prevBtn = nav.querySelector('[data-page-dir="prev"]');
+      const nextBtn = nav.querySelector('[data-page-dir="next"]');
+      if (prevBtn) prevBtn.addEventListener('click', () => {
+        if (currentPage > 1) onPageChange(currentPage - 1);
+      });
+      if (nextBtn) nextBtn.addEventListener('click', () => {
+        if (currentPage < totalPages) onPageChange(currentPage + 1);
+      });
+      container.appendChild(nav);
+    }
 
     const authOverlay = document.getElementById('authOverlay');
     const adminUserInput = document.getElementById('adminUserInput');
@@ -706,6 +777,9 @@
     const tabWithdrawsBtn = document.getElementById('tabWithdrawsBtn');
     const tabUsersBtn = document.getElementById('tabUsersBtn');
     const tabLiveBtn = document.getElementById('tabLiveBtn');
+    const tabRevenueBtn = document.getElementById('tabRevenueBtn');
+    const revenuePanel = document.getElementById('revenuePanel');
+    const refreshRevenueBtn = document.getElementById('refreshRevenueBtn');
     const pendingBadge = document.getElementById('pendingBadge');
     const withdrawBadge = document.getElementById('withdrawBadge');
     const usersBadge = document.getElementById('usersBadge');
@@ -723,7 +797,7 @@
     const refreshUsersBtn = document.getElementById('refreshUsersBtn');
     let usersData = [];
     let usersPage = 1;
-    const USERS_PER_PAGE = 15;
+    const USERS_PER_PAGE = 10;
     const statPendingCount = document.getElementById('statPendingCount');
     const statApprovedSum = document.getElementById('statApprovedSum');
     const statTotalCount = document.getElementById('statTotalCount');
@@ -771,6 +845,7 @@
           loadWithdrawals();
           loadUsers();
           loadLivePlayers();
+          loadRevenue();
           loadMaintenanceStatus();
         } else {
           authErr.textContent = data?.message || 'የተሳሳተ Username ወይም Password ነው!';
@@ -808,6 +883,7 @@
           loadWithdrawals();
           loadUsers();
           loadLivePlayers();
+          loadRevenue();
           loadMaintenanceStatus();
         } else {
           authErr.style.display = 'block';
@@ -832,24 +908,29 @@
       if (tabWithdrawsBtn) tabWithdrawsBtn.classList.toggle('active', tab === 'withdraws');
       if (tabUsersBtn) tabUsersBtn.classList.toggle('active', tab === 'users');
       if (tabLiveBtn) tabLiveBtn.classList.toggle('active', tab === 'live');
+      if (tabRevenueBtn) tabRevenueBtn.classList.toggle('active', tab === 'revenue');
       depositList.style.display = (tab === 'pending' || tab === 'all') ? 'flex' : 'none';
       if (withdrawalsList) withdrawalsList.style.display = tab === 'withdraws' ? 'flex' : 'none';
       if (usersPanel) usersPanel.style.display = tab === 'users' ? 'flex' : 'none';
       if (livePlayersPanel) livePlayersPanel.style.display = tab === 'live' ? 'flex' : 'none';
+      if (revenuePanel) revenuePanel.style.display = tab === 'revenue' ? 'flex' : 'none';
     }
 
     tabPendingBtn.addEventListener('click', () => {
+      depositsPage = 1;
       setActiveTab('pending');
       renderDeposits();
     });
 
     tabAllBtn.addEventListener('click', () => {
+      depositsPage = 1;
       setActiveTab('all');
       renderDeposits();
     });
 
     if (tabWithdrawsBtn) {
       tabWithdrawsBtn.addEventListener('click', () => {
+        withdrawalsPage = 1;
         setActiveTab('withdraws');
         loadWithdrawals();
       });
@@ -867,6 +948,79 @@
         setActiveTab('live');
         loadLivePlayers();
       });
+    }
+
+    if (tabRevenueBtn) {
+      tabRevenueBtn.addEventListener('click', () => {
+        setActiveTab('revenue');
+        loadRevenue();
+      });
+    }
+
+    if (refreshRevenueBtn) {
+      refreshRevenueBtn.addEventListener('click', loadRevenue);
+    }
+
+    async function loadRevenue() {
+      if (!adminKey) return;
+      try {
+        const res = await fetch(`/api/admin/revenue?adminKey=${encodeURIComponent(adminKey)}`);
+        const data = await res.json();
+        if (data && data.success) {
+          renderRevenue(data);
+        }
+      } catch (e) { }
+    }
+
+    function renderRevenue(data) {
+      if (!data) return;
+      latestRevenueData = data;
+      const todayRev = Number(data.todayRevenue || 0);
+      const yesterdayRev = Number(data.yesterdayRevenue || 0);
+      const monthRev = Number(data.monthRevenue || 0);
+      const totalRev = Number(data.totalRevenue || 0);
+
+      const revTodayVal = document.getElementById('revTodayVal');
+      const revYesterdayVal = document.getElementById('revYesterdayVal');
+      const revMonthVal = document.getElementById('revMonthVal');
+      const revTotalVal = document.getElementById('revTotalVal');
+      const dailyContainer = document.getElementById('revenueDailyContainer');
+
+      if (revTodayVal) revTodayVal.textContent = `${todayRev.toLocaleString()} ETB`;
+      if (revYesterdayVal) revYesterdayVal.textContent = `${yesterdayRev.toLocaleString()} ETB`;
+      if (revMonthVal) revMonthVal.textContent = `${monthRev.toLocaleString()} ETB`;
+      if (revTotalVal) revTotalVal.textContent = `${totalRev.toLocaleString()} ETB`;
+
+      if (dailyContainer) {
+        const daily = Array.isArray(data.daily) ? data.daily : [];
+        if (daily.length === 0) {
+          dailyContainer.innerHTML = `<div class="empty-state" style="padding: 18px;"><div class="empty-text">ገና የተቆረጠ የሲስተም ገቢ የለም</div></div>`;
+        } else {
+          const totalPages = Math.max(1, Math.ceil(daily.length / ADMIN_PAGE_SIZE));
+          if (revenuePage > totalPages) revenuePage = totalPages;
+          if (revenuePage < 1) revenuePage = 1;
+          const start = (revenuePage - 1) * ADMIN_PAGE_SIZE;
+          const pageItems = daily.slice(start, start + ADMIN_PAGE_SIZE);
+
+          dailyContainer.innerHTML = pageItems.map(d => {
+            const isToday = d.date === data.todayDate;
+            return `
+              <div style="background: #0f172a; border: 1px solid ${isToday ? 'rgba(16, 185, 129, 0.45)' : '#334155'}; border-radius: 10px; padding: 11px 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                <div style="font-weight: 800; font-size: 14px; color: #f8fafc;">
+                  📅 ${escapeHtml(d.date)} ${isToday ? '<span style="background: rgba(16,185,129,0.2); color: #34d399; padding: 2px 7px; border-radius: 6px; font-size: 11px; margin-left: 6px;">ዛሬ</span>' : ''}
+                </div>
+                <div style="font-size: 16px; font-weight: 900; color: #4ade80;">
+                  +${Number(d.totalAmount || 0).toLocaleString()} ETB
+                </div>
+              </div>
+            `;
+          }).join('');
+          appendPaginationBar(dailyContainer, revenuePage, totalPages, daily.length, (next) => {
+            revenuePage = next;
+            renderRevenue(latestRevenueData);
+          });
+        }
+      }
     }
 
     if (refreshLiveBtn) {
@@ -1084,6 +1238,7 @@
       loadWithdrawals();
       loadUsers();
       loadLivePlayers();
+      loadRevenue();
     });
 
     // Fix All Approved: marks all PENDING deposits AND withdrawals as APPROVED without crediting/double-processing
@@ -1187,7 +1342,13 @@
           return;
         }
 
-        depositList.innerHTML = combined.map(item => {
+        const totalPages = Math.max(1, Math.ceil(combined.length / ADMIN_PAGE_SIZE));
+        if (depositsPage > totalPages) depositsPage = totalPages;
+        if (depositsPage < 1) depositsPage = 1;
+        const start = (depositsPage - 1) * ADMIN_PAGE_SIZE;
+        const pageItems = combined.slice(start, start + ADMIN_PAGE_SIZE);
+
+        depositList.innerHTML = pageItems.map(item => {
           const date = new Date(item.createdAt).toLocaleString('am-ET', {
             month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
           });
@@ -1261,6 +1422,10 @@
             </div>
           `;
         }).join('');
+        appendPaginationBar(depositList, depositsPage, totalPages, combined.length, (next) => {
+          depositsPage = next;
+          renderDeposits();
+        });
         return;
       }
 
@@ -1326,6 +1491,10 @@
           </div>
         `;
       }).join('');
+      appendPaginationBar(withdrawalsList, withdrawalsPage, totalPages, withdrawalsData.length, (next) => {
+        withdrawalsPage = next;
+        renderWithdrawals();
+      });
     }
 
     function escapeHtml(str) {
@@ -1486,7 +1655,13 @@
         return;
       }
 
-      withdrawalsList.innerHTML = withdrawalsData.map(w => {
+      const totalPages = Math.max(1, Math.ceil(withdrawalsData.length / ADMIN_PAGE_SIZE));
+      if (withdrawalsPage > totalPages) withdrawalsPage = totalPages;
+      if (withdrawalsPage < 1) withdrawalsPage = 1;
+      const start = (withdrawalsPage - 1) * ADMIN_PAGE_SIZE;
+      const pageItems = withdrawalsData.slice(start, start + ADMIN_PAGE_SIZE);
+
+      withdrawalsList.innerHTML = pageItems.map(w => {
         const date = new Date(w.createdAt).toLocaleString('am-ET', {
           month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
         });
@@ -1532,6 +1707,10 @@
           </div>
         `;
       }).join('');
+      appendPaginationBar(withdrawalsList, withdrawalsPage, totalPages, withdrawalsData.length, (next) => {
+        withdrawalsPage = next;
+        renderWithdrawals();
+      });
     }
 
     window.approveWithdraw = async function (id) {
@@ -1688,9 +1867,11 @@
       loadDeposits();
       loadWithdrawals();
       loadLivePlayers();
+      if (currentTab === 'revenue') loadRevenue();
     }, 10000);
     setTimeout(loadWithdrawals, 800);
     setTimeout(loadLivePlayers, 1000);
+    setTimeout(loadRevenue, 1200);
   </script>
 </body>
 

@@ -101,8 +101,15 @@ class SekaGameRoom {
   }
 
   eliminateOrFinish(playerId, winReasonCode, logMsg) {
-    if (this.status !== 'PLAYING') return { gameFinished: false };
+    if (this.status !== 'PLAYING' || this.eliminatedPlayers.has(playerId)) return { gameFinished: false };
     this.eliminatedPlayers.add(playerId);
+    if (this.temporarilyLeft && this.temporarilyLeft[playerId]) {
+      delete this.temporarilyLeft[playerId];
+    }
+    if (this.leaveTimeouts && this.leaveTimeouts[playerId]) {
+      clearTimeout(this.leaveTimeouts[playerId]);
+      delete this.leaveTimeouts[playerId];
+    }
 
     const active = this.getActivePlayers();
     if (active.length <= 1) {
@@ -129,13 +136,13 @@ class SekaGameRoom {
     }
 
     this.log(`${logMsg} (ቀሪ ${active.length} ተጫዋቾች ይቀጥላሉ!)`);
-    if (this.currentTurnPlayerId === playerId) {
+    if (this.currentTurnPlayerId === playerId || this.eliminatedPlayers.has(this.currentTurnPlayerId)) {
       const nextP = this.getNextActivePlayer(playerId);
       if (nextP) {
         this.currentTurnPlayerId = nextP.id;
         this.turnState = 'AWAITING_DRAW';
       }
-      this.resetTurnTimer();
+      this.resetTurnTimer(this.onTurnTimeoutCallback);
     }
     return { gameFinished: false, eliminatedId: playerId };
   }
@@ -151,11 +158,42 @@ class SekaGameRoom {
       `⏰ ተጫዋች ${timedOutPlayer.name} በ1 ደቂቃ ውስጥ ካርታ ስላልጣለ ተሸንፏል!`
     );
 
-    if (onTimeout) onTimeout(this, elimRes.winner || null, timedOutPlayer, elimRes.gameFinished);
+    const cb = onTimeout || this.onTurnTimeoutCallback;
+    if (cb) cb(this, elimRes.winner || null, timedOutPlayer, elimRes.gameFinished);
+  }
+
+  checkTurnTimeout() {
+    if (this.status !== 'PLAYING') return false;
+    if (this.currentTurnPlayerId && this.temporarilyLeft && this.temporarilyLeft[this.currentTurnPlayerId]) {
+      const leftEntry = this.temporarilyLeft[this.currentTurnPlayerId];
+      if (leftEntry && leftEntry.deadline && Date.now() >= leftEntry.deadline) {
+        const timedOutId = this.currentTurnPlayerId;
+        const leftPlayer = this.players.find(p => p.id === timedOutId) || { id: timedOutId, name: leftEntry.name || 'Player' };
+        delete this.temporarilyLeft[timedOutId];
+        if (this.leaveTimeouts && this.leaveTimeouts[timedOutId]) {
+          clearTimeout(this.leaveTimeouts[timedOutId]);
+          delete this.leaveTimeouts[timedOutId];
+        }
+        const elimRes = this.eliminateOrFinish(
+          timedOutId,
+          'ABANDON_FORFEIT',
+          `❌ ${leftPlayer.name} በ1 ደቂቃ ውስጥ ስላልተመለሰ ተሸንፏል!`
+        );
+        const cb = this.onLeaveTimeoutCallback || this.onTurnTimeoutCallback;
+        if (cb) cb(this, elimRes.winner || null, leftPlayer, elimRes.gameFinished);
+        return true;
+      }
+      return false;
+    }
+    if (this.turnDeadline && Date.now() >= this.turnDeadline) {
+      this.handleTurnTimeout(this.onTurnTimeoutCallback);
+      return true;
+    }
+    return false;
   }
 
   playerLeaveTemp(userId, onTimeout) {
-    if (this.status !== 'PLAYING' || this.isFreeBot) return;
+    if (this.status !== 'PLAYING' || this.isFreeBot || this.eliminatedPlayers.has(userId)) return;
     const leftPlayer = this.players.find(p => p.id === userId);
     if (!leftPlayer) return;
 
@@ -213,11 +251,14 @@ class SekaGameRoom {
     }
     if (this.temporarilyLeft && this.temporarilyLeft[userId]) {
       delete this.temporarilyLeft[userId];
-      const returningPlayer = this.players.find(p => p.id === userId);
-      if (returningPlayer) {
-        this.log(`👋 ${returningPlayer.name} ወደ ጨዋታው ተመልሷል!`);
+      if (!this.eliminatedPlayers.has(userId)) {
+        const returningPlayer = this.players.find(p => p.id === userId);
+        if (returningPlayer) {
+          this.log(`👋 ${returningPlayer.name} ወደ ጨዋታው ተመልሷል!`);
+        }
       }
     }
+    if (this.eliminatedPlayers.has(userId)) return;
     if (this.status === 'PLAYING' && this.currentTurnPlayerId === userId && !this.turnTimer) {
       this.resetTurnTimer(this.onTurnTimeoutCallback);
     }
@@ -363,6 +404,7 @@ class SekaGameRoom {
     }
 
     this.turnState = 'AWAITING_DISCARD';
+    this.resetTurnTimer();
     const playerObj = this.players.find(p => p.id === playerId);
     const playerName = playerObj ? playerObj.name : 'Player';
     this.log(`📥 ${playerName} ከ${source === 'ground' ? 'መሬት' : 'መደብ'} [ ${drawnCard.suit} ${drawnCard.rank} ] አነሳ።`);
@@ -528,10 +570,18 @@ class SekaGameRoom {
         id: p.id,
         name: p.name,
         cardCount: (this.hands[p.id] || []).length,
-        hand: (this.status === 'FINISHED' && !isTimeoutForfeit) ? (this.hands[p.id] || []) : undefined
+        eliminated: this.eliminatedPlayers.has(p.id),
+        hand: undefined
       }));
 
-    const mainOpponent = opponents[0] || null;
+    const activeOpp = opponents.find(o => !o.eliminated) || opponents[0] || null;
+    const winnerId = (this.winner && typeof this.winner === 'object') ? this.winner.id : this.winner;
+    const mainOpponent = opponents.find(o => o.id === winnerId) || activeOpp;
+    const activeTurnDeadline = this.turnDeadline || (
+      this.currentTurnPlayerId && this.temporarilyLeft && this.temporarilyLeft[this.currentTurnPlayerId]
+        ? this.temporarilyLeft[this.currentTurnPlayerId].deadline
+        : null
+    );
 
     const topDiscard = this.discardPile.length > 0
       ? this.discardPile[this.discardPile.length - 1]
@@ -551,12 +601,18 @@ class SekaGameRoom {
       playersCount: this.players.length,
       creator: { id: this.creator.id, name: this.creator.name },
       joiner: this.joiner ? { id: this.joiner.id, name: this.joiner.name } : null,
-      players: this.players.map(p => ({ id: p.id, name: p.name })),
+      players: this.players.map(p => ({
+        id: p.id,
+        name: p.name,
+        cardCount: (this.hands[p.id] || []).length,
+        eliminated: this.eliminatedPlayers.has(p.id)
+      })),
+      eliminatedPlayers: Array.from(this.eliminatedPlayers),
       opponents: opponents,
       opponentName: opponents.map(o => o.name).join(' & '),
       myHand: myHand,
       opponentCardCount: mainOpponent ? mainOpponent.cardCount : 0,
-      opponentHand: (this.status === 'FINISHED' && !isTimeoutForfeit && mainOpponent) ? mainOpponent.hand : undefined,
+      opponentHand: undefined,
       topDiscard: topDiscard,
       deckCount: this.deck.length,
       remainingDeckCards: (this.status === 'FINISHED') ? [...this.deck] : undefined,
@@ -565,10 +621,10 @@ class SekaGameRoom {
       isMyTurn: this.currentTurnPlayerId === forPlayerId,
       winner: this.winner,
       winReason: this.winReason,
-      winningMelds: this.winningMelds,
-      winningDiscard: this.winningDiscard,
-      turnDeadline: this.turnDeadline,
-      turnSecondsLeft: this.turnDeadline ? Math.max(0, Math.round((this.turnDeadline - Date.now()) / 1000)) : 60,
+      winningMelds: (this.status === 'FINISHED' && !isTimeoutForfeit) ? this.winningMelds : undefined,
+      winningDiscard: (this.status === 'FINISHED' && !isTimeoutForfeit) ? this.winningDiscard : undefined,
+      turnDeadline: activeTurnDeadline,
+      turnSecondsLeft: activeTurnDeadline ? Math.max(0, Math.round((activeTurnDeadline - Date.now()) / 1000)) : 60,
       temporarilyLeft: this.temporarilyLeft || {},
       forfeitedPlayer: this.forfeitedPlayer ? { id: this.forfeitedPlayer.id, name: this.forfeitedPlayer.name } : null,
       logs: this.logs.slice(0, 10)

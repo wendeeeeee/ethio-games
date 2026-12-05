@@ -288,9 +288,20 @@ const leaveGameBtn = document.getElementById('leaveGameBtn');
 let isGroupViewActive = false;
 let hasPlayedDealingAnim = false;
 let isDealingInProgress = false;
+let _dealingTimers = [];
+let _dealingSeqId = 0;
 let previousHandLength = 0;
 let previousOpponentCardCount = 0;
 let previousGroundCardId = null;
+
+function clearDealingSequenceTimers() {
+  _dealingSeqId += 1;
+  if (_dealingTimers.length > 0) {
+    _dealingTimers.forEach(t => clearTimeout(t));
+    _dealingTimers = [];
+  }
+  isDealingInProgress = false;
+}
 const gameLogsContainer = document.getElementById('gameLogsContainer');
 
 const cutJokerModal = document.getElementById('cutJokerModal');
@@ -436,7 +447,8 @@ function updateTurnDisplay(state) {
     if (turnTimerBadge) turnTimerBadge.style.display = 'none';
     return;
   }
-  const isMyTurn = s.isMyTurn !== undefined ? s.isMyTurn : (s.currentTurnPlayerId === userId);
+  const iAmEliminated = Array.isArray(s.eliminatedPlayers) && s.eliminatedPlayers.includes(userId);
+  const isMyTurn = !iAmEliminated && (s.isMyTurn !== undefined ? s.isMyTurn : (s.currentTurnPlayerId === userId));
   const turnPlayerObj = Array.isArray(s.players) ? s.players.find(p => p.id === s.currentTurnPlayerId) : null;
   const oppName = (turnPlayerObj && turnPlayerObj.name) || s.opponentName || (s.creator && s.creator.id !== userId ? s.creator.name : (s.joiner && s.joiner.id !== userId ? s.joiner.name : 'Opponent'));
 
@@ -453,7 +465,10 @@ function updateTurnDisplay(state) {
   let sec = Math.max(0, baseLeft - elapsed);
   sec = Math.min(60, Math.max(0, sec));
 
-  if (isMyTurn) {
+  if (iAmEliminated) {
+    turnIndicator.innerHTML = `❌ ተሸንፈህ ከጨዋታው ወጥተሃል — የ${oppName} ተራ <span style="font-size: 13px; color: #cbd5e1; margin-left: 6px;">(⏳ ${sec}s)</span>`;
+    turnIndicator.style.color = '#f87171';
+  } else if (isMyTurn) {
     const actionHint = s.gameType === 'DAMA'
       ? ''
       : (s.turnState === 'AWAITING_DISCARD' ? '— 1 ካርታ ጣል' : '— ካርታ ሳብ / አንሳ');
@@ -471,12 +486,15 @@ function updateTurnDisplay(state) {
     else turnTimerBadge.classList.remove('urgent');
   }
 
-  // Trigger server timeout check immediately when visible 60s countdown reaches 0s
-  if (sec <= 0 && s.gameType !== 'SEKA' && currentRoomId) {
+  // Trigger server timeout check immediately when visible 60s countdown reaches 0s (Conquer, Seka, and Dama)
+  if (sec <= 0 && currentRoomId) {
     const now = Date.now();
     if (!s._lastTimeoutPing || now - s._lastTimeoutPing >= 2000) {
       s._lastTimeoutPing = now;
-      socket.emit(s.gameType === 'DAMA' ? 'check_dama_timeout' : 'check_conquer_timeout', { roomId: currentRoomId });
+      const timeoutEv = s.gameType === 'DAMA'
+        ? 'check_dama_timeout'
+        : (s.gameType === 'SEKA' ? 'check_seka_timeout' : 'check_conquer_timeout');
+      socket.emit(timeoutEv, { roomId: currentRoomId });
     }
   }
 }
@@ -1299,6 +1317,9 @@ let pendingJoinRoomId = null;
 let lastConquerRoomsSig = '';
 let lastSekaRoomsSig = '';
 let lastDamaRoomsSig = '';
+let isCreatingConquerRoom = false;
+let isCreatingSekaRoom = false;
+let isCreatingDamaRoom = false;
 
 function bindUserSocketListeners() {
   if (!userId) return;
@@ -1347,6 +1368,9 @@ bindUserSocketListeners();
 
 socket.on('error_msg', (msg) => {
   isDamaMovePending = false;
+  isCreatingConquerRoom = false;
+  isCreatingSekaRoom = false;
+  isCreatingDamaRoom = false;
   if (pendingJoinRoomId) {
     if (currentRoomId === pendingJoinRoomId) currentRoomId = null;
     if (localStorage.getItem('conquer_active_room_id') === pendingJoinRoomId) {
@@ -1501,9 +1525,13 @@ socket.on('deck_reshuffled', ({ message }) => {
   }
 });
 
-socket.on('player_eliminated', ({ roomId, loserName, message }) => {
+socket.on('player_eliminated', ({ roomId, loserId, loserName, message }) => {
   if (roomId && currentRoomId && roomId !== currentRoomId) return;
-  if (loserName && playerName && loserName === playerName) {
+  const isMe = (loserId && loserId === userId) || (!loserId && loserName && playerName && loserName === playerName);
+  if (isMe) {
+    localStorage.removeItem('conquer_active_room_id');
+    isTemporarilyOut = false;
+    activeGameReturnRoomId = null;
     hideActiveGameReturnBanner();
     showSortToast('❌ ከጨዋታው ተሸንፈህ ወጥተሃል! ቀሪዎቹ ተጫዋቾች ይቀጥላሉ!');
   } else {
@@ -1512,6 +1540,7 @@ socket.on('player_eliminated', ({ roomId, loserName, message }) => {
 });
 
 socket.on('room_created', ({ roomId }) => {
+  isCreatingConquerRoom = false;
   hideActiveGameReturnBanner();
   currentRoomId = roomId;
   currentWaitingRoomId = roomId;
@@ -1533,6 +1562,10 @@ socket.on('game_state', (state) => {
     activeGameReturnRoomId = null;
     hideActiveGameReturnBanner();
   }
+  if (pendingJoinRoomId === state.roomId) pendingJoinRoomId = null;
+  if (state.status === 'PLAYING' || state.status === 'CUTTING_JOKER') {
+    closeWaitingForOpponentModal();
+  }
 
   if (state.status === 'WAITING') {
     localStorage.setItem('conquer_active_room_id', state.roomId);
@@ -1540,9 +1573,10 @@ socket.on('game_state', (state) => {
     return;
   }
 
-  if (state.status === 'PLAYING' || state.status === 'CUTTING_JOKER') {
+  const iAmEliminated = Array.isArray(state.eliminatedPlayers) && state.eliminatedPlayers.includes(userId);
+  if ((state.status === 'PLAYING' || state.status === 'CUTTING_JOKER') && !iAmEliminated) {
     localStorage.setItem('conquer_active_room_id', state.roomId);
-  } else if (state.status === 'FINISHED' || state.status === 'EXPIRED') {
+  } else if (state.status === 'FINISHED' || state.status === 'EXPIRED' || iAmEliminated) {
     localStorage.removeItem('conquer_active_room_id');
   }
 
@@ -1649,6 +1683,7 @@ if (cancelWaitingRoomBtn) {
 
 // Real-Time Game State Sync (Seka)
 socket.on('seka_room_created', ({ roomId, expiresAt, isBot, stakeAmount }) => {
+  isCreatingSekaRoom = false;
   hideActiveGameReturnBanner();
   currentRoomId = roomId;
   localStorage.setItem('conquer_active_room_id', roomId);
@@ -1678,9 +1713,10 @@ socket.on('seka_game_state', (state) => {
     refreshSekaRoomsList();
     return;
   }
-  if (state.status === 'PLAYING') {
+  const iAmEliminated = Array.isArray(state.eliminatedPlayers) && state.eliminatedPlayers.includes(userId);
+  if (state.status === 'PLAYING' && !iAmEliminated) {
     localStorage.setItem('conquer_active_room_id', state.roomId);
-  } else if (state.status === 'FINISHED' || state.status === 'EXPIRED') {
+  } else if (state.status === 'FINISHED' || state.status === 'EXPIRED' || iAmEliminated) {
     localStorage.removeItem('conquer_active_room_id');
   }
 
@@ -1738,6 +1774,7 @@ if (damaEfetaBtn) {
 }
 
 socket.on('dama_room_created', ({ roomId, isBot }) => {
+  isCreatingDamaRoom = false;
   hideActiveGameReturnBanner();
   currentRoomId = roomId;
   selectedDamaSquare = null;
@@ -1779,9 +1816,10 @@ socket.on('dama_game_state', (state) => {
     refreshDamaRoomsList();
     return;
   }
-  if (state.status === 'PLAYING') {
+  const iAmEliminated = Array.isArray(state.eliminatedPlayers) && state.eliminatedPlayers.includes(userId);
+  if (state.status === 'PLAYING' && !iAmEliminated) {
     localStorage.setItem('conquer_active_room_id', state.roomId);
-  } else if (state.status === 'FINISHED' || state.status === 'EXPIRED') {
+  } else if (state.status === 'FINISHED' || state.status === 'EXPIRED' || iAmEliminated) {
     localStorage.removeItem('conquer_active_room_id');
   }
 
@@ -1944,6 +1982,7 @@ if (backFromDamaBtn) {
 
 if (createDamaRoomBtn) {
   createDamaRoomBtn.addEventListener('click', () => {
+    if (isCreatingDamaRoom) return;
     if (!requireAuth('⚠️ ጨዋታ ለመፍጠር እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) return;
     const dStakeInput = document.getElementById('damaStakeInput');
     const stakeAmount = dStakeInput ? Math.floor(Number(dStakeInput.value) || 0) : 10;
@@ -1961,6 +2000,8 @@ if (createDamaRoomBtn) {
     localStorage.setItem('conquer_last_game_type', 'DAMA');
     const dModeEl = document.getElementById('damaModeSelect');
     const damaMode = dModeEl ? dModeEl.value : 'egregna';
+    isCreatingDamaRoom = true;
+    setTimeout(() => { isCreatingDamaRoom = false; }, 2000);
     playCardSound();
     socket.emit('create_dama_room', { userId, name: playerName || 'ተጫዋች', stakeAmount, damaMode });
   });
@@ -2017,7 +2058,6 @@ function getSekaStakeAmount() {
 }
 
 // Create Seka Room
-let isCreatingSekaRoom = false;
 if (createSekaRoomBtn) {
   createSekaRoomBtn.addEventListener('click', () => {
     if (isCreatingSekaRoom) return;
@@ -2662,6 +2702,7 @@ document.querySelectorAll('.player-count-btn').forEach(btn => {
 // Create Room (Conquer)
 if (createRoomBtn) {
   createRoomBtn.addEventListener('click', () => {
+    if (isCreatingConquerRoom) return;
     if (!requireAuth('⚠️ ጨዋታ ለመፍጠር እባክዎ መጀመሪያ ይግቡ ወይም ይመዝገቡ!')) {
       return;
     }
@@ -2687,6 +2728,8 @@ if (createRoomBtn) {
     localStorage.setItem('conquer_last_game_type', 'CONQUER');
     const conquerPlayersEl = document.getElementById('conquerPlayersSelect');
     const maxPlayers = conquerPlayersEl ? Number(conquerPlayersEl.value) || 2 : 2;
+    isCreatingConquerRoom = true;
+    setTimeout(() => { isCreatingConquerRoom = false; }, 2000);
     playCardSound();
     socket.emit('create_room', { userId, name: playerName || 'ተጫዋች', stakeAmount, maxPlayers, jokerDouble, dubeDouble });
   });
@@ -2909,10 +2952,12 @@ async function refreshDamaRoomsList() {
 if (!window.sekaRoomsAutoRefresh) {
   window.sekaRoomsAutoRefresh = setInterval(() => {
     const sSec = document.getElementById('sekaLobbySection');
+    const cSec = document.getElementById('conquerLobbySection');
     const dSec = document.getElementById('damaLobbySection');
     const lView = document.getElementById('lobbyView');
     if (lView && lView.style.display !== 'none') {
       if (sSec && sSec.style.display !== 'none') refreshSekaRoomsList();
+      if (cSec && cSec.style.display !== 'none') refreshRoomsList();
       if (dSec && dSec.style.display !== 'none') refreshDamaRoomsList();
     }
   }, 2500);
@@ -2951,6 +2996,7 @@ window.joinSekaRoom = function (roomId) {
 };
 
 function switchToGameView() {
+  clearDealingSequenceTimers();
   document.documentElement.classList.add('in-game');
   document.body.classList.add('in-game');
   hasPlayedDealingAnim = false;
@@ -2990,8 +3036,15 @@ function switchToLobbyView() {
     gameTableEl.classList.remove('dama-active');
     gameTableEl.classList.remove('conquer-has-melds');
   }
+  clearDealingSequenceTimers();
   hasPlayedDealingAnim = false;
   isDealingInProgress = false;
+  isGroupViewActive = false;
+  if (groupMeldsBtn) {
+    groupMeldsBtn.textContent = '🗂️ View in Groups';
+    groupMeldsBtn.style.background = 'rgba(15, 23, 42, 0.85)';
+    groupMeldsBtn.style.color = '#fff';
+  }
   previousHandLength = 0;
   previousOpponentCardCount = 0;
   previousGroundCardId = null;
@@ -5675,7 +5728,8 @@ function renderDamaBoard(state) {
 function renderGame(state) {
   const isSeka = state.gameType === 'SEKA';
   const isDama = state.gameType === 'DAMA';
-  const isMyTurn = state.isMyTurn !== undefined ? state.isMyTurn : (state.currentTurnPlayerId === userId);
+  const iAmEliminated = Array.isArray(state.eliminatedPlayers) && state.eliminatedPlayers.includes(userId);
+  const isMyTurn = !iAmEliminated && (state.isMyTurn !== undefined ? state.isMyTurn : (state.currentTurnPlayerId === userId));
   const gameTableEl = document.querySelector('.game-table');
   if (gameTableEl) gameTableEl.classList.toggle('dama-active', isDama);
   const damaArea = document.getElementById('damaBoardArea');
@@ -5757,12 +5811,15 @@ function renderGame(state) {
   }
 
   // Opponent display (supports 2, 3, or 4 players)
+  const opponentCountWrap = document.getElementById('opponentCountWrap');
+  const hasMultipleOpponents = Array.isArray(state.opponents) && state.opponents.length > 1;
   let oppCount = isDama
     ? (state.counts ? (state.counts[state.mySide === 'W' ? 'B' : 'W'] ?? 12) : 12)
     : (state.opponentCardCount !== undefined
       ? state.opponentCardCount
       : (state.opponentHandCount !== undefined ? state.opponentHandCount : 10));
-  if (state.opponents && state.opponents.length > 1) {
+  if (hasMultipleOpponents) {
+    if (opponentCountWrap) opponentCountWrap.style.display = 'none';
     opponentNameDisplay.innerHTML = state.opponents.map(o => {
       const isTurn = !o.eliminated && state.status === 'PLAYING' && state.currentTurnPlayerId === o.id;
       const style = o.eliminated
@@ -5771,9 +5828,12 @@ function renderGame(state) {
       const statusText = o.eliminated ? '❌ ተሸንፏል' : `${isTurn ? '🔥 ተራ • ' : ''}${o.handCount ?? o.cardCount ?? 0} ካርታ`;
       return `<span style="margin-right: 8px; ${style}">${o.name} (${statusText})</span>`;
     }).join(' • ');
-    const activeOpp = state.opponents.find(o => o.id === state.currentTurnPlayerId) || state.opponents.find(o => !o.eliminated) || state.opponents[0];
+    const activeOpp = state.opponents.find(o => !o.eliminated && o.id === state.currentTurnPlayerId)
+      || state.opponents.find(o => !o.eliminated)
+      || state.opponents[0];
     oppCount = activeOpp ? (activeOpp.handCount ?? activeOpp.cardCount ?? 0) : 0;
   } else {
+    if (opponentCountWrap) opponentCountWrap.style.display = 'inline';
     const oppName = state.opponentName || (state.creator && state.creator.id !== userId ? state.creator.name : (state.joiner && state.joiner.id !== userId ? state.joiner.name : 'Opponent'));
     opponentNameDisplay.textContent = oppName;
   }
@@ -5949,7 +6009,12 @@ function renderGame(state) {
 
   const statusLobbyBtn = document.getElementById('statusLobbyBtn');
   if (statusLobbyBtn && state.status !== 'FINISHED') {
-    statusLobbyBtn.style.display = 'none';
+    if (iAmEliminated) {
+      statusLobbyBtn.style.display = 'inline-block';
+      statusLobbyBtn.onclick = () => switchToLobbyView();
+    } else {
+      statusLobbyBtn.style.display = 'none';
+    }
   }
   const myHandLabelFinished = document.getElementById('myHandLabelFinished');
   if (myHandLabelFinished && state.status !== 'FINISHED') {
@@ -6077,21 +6142,15 @@ function renderGame(state) {
       let winMelds = state.winningMelds;
       let winDiscard = state.winningDiscard;
 
-      if (!winMelds || winMelds.length === 0) {
-        const handToPartition = (iWon && state.myHand && state.myHand.length >= 10)
-          ? state.myHand
-          : (state.opponentHand && state.opponentHand.length >= 10 ? state.opponentHand : (state.myHand || []));
-
-        if (handToPartition.length >= 10) {
-          const opt = arrangeSekaHandOptimal(handToPartition);
-          if (opt && opt.arrangedCards && opt.arrangedCards.length >= 10) {
-            winMelds = [
-              { type: 'QUATRIS', cards: opt.arrangedCards.slice(0, 4) },
-              { type: 'TRIS', cards: opt.arrangedCards.slice(4, 7) },
-              { type: 'TRIS', cards: opt.arrangedCards.slice(7, 10) }
-            ];
-            winDiscard = opt.arrangedCards[10] || opt.tetayCard || opt.discardedCard;
-          }
+      if ((!winMelds || winMelds.length === 0) && iWon && state.myHand && state.myHand.length >= 10) {
+        const opt = arrangeSekaHandOptimal(state.myHand);
+        if (opt && opt.arrangedCards && opt.arrangedCards.length >= 10) {
+          winMelds = [
+            { type: 'QUATRIS', cards: opt.arrangedCards.slice(0, 4) },
+            { type: 'TRIS', cards: opt.arrangedCards.slice(4, 7) },
+            { type: 'TRIS', cards: opt.arrangedCards.slice(7, 10) }
+          ];
+          winDiscard = opt.arrangedCards[10] || opt.tetayCard || opt.discardedCard;
         }
       }
 
@@ -6157,29 +6216,15 @@ function renderGame(state) {
           renderPlayerHand(arranged);
         }
       } else {
-        // When opponent wins: flip opponent's winning melds in normal card size (76x110px) with clean spacing
+        // When opponent wins via "ሴካ አሸንፍ", show only the winner's winning melds (never losers' hands)
         if (opponentCardsContainer) {
-          let oppMelds = winMelds;
-          if (!oppMelds || oppMelds.length === 0) {
-            let oppCards = (state.opponentHand && state.opponentHand.length > 0) ? state.opponentHand : [];
-            if (oppCards.length === 11 && winDiscard) {
-              oppCards = oppCards.filter(c => c.id !== winDiscard.id);
-            }
-            if (oppCards.length >= 10) {
-              const optOpp = arrangeSekaHandOptimal(oppCards);
-              if (optOpp && optOpp.arrangedCards && optOpp.arrangedCards.length >= 10) {
-                oppMelds = [
-                  { type: 'QUATRIS', cards: optOpp.arrangedCards.slice(0, 4) },
-                  { type: 'TRIS', cards: optOpp.arrangedCards.slice(4, 7) },
-                  { type: 'TRIS', cards: optOpp.arrangedCards.slice(7, 10) }
-                ];
-              }
-            }
-          }
-          if (oppMelds && oppMelds.length > 0) {
-            opponentCardsContainer.innerHTML = renderMeldClustersHTML(oppMelds);
+          if (winMelds && winMelds.length > 0) {
+            opponentCardsContainer.innerHTML = renderMeldClustersHTML(winMelds);
             opponentCardsContainer.style.display = 'flex';
             opponentCardsContainer.style.justifyContent = 'center';
+          } else {
+            opponentCardsContainer.style.display = 'flex';
+            renderOpponentCards(oppCount);
           }
         }
         // Render player's own hand spread out in full clarity so the player sees all their cards clearly!
@@ -6394,17 +6439,20 @@ function getResponsiveFanGeometry(totalCards) {
 function renderPlayerHand(hand) {
   if (!hand) return;
 
-  const isInitialDeal = !hasPlayedDealingAnim && currentGameState && currentGameState.status === 'PLAYING';
+  const isInitialDeal = !hasPlayedDealingAnim && hand.length > 0 && currentGameState && currentGameState.status === 'PLAYING';
   if (isInitialDeal) {
     hasPlayedDealingAnim = true;
     runDealingSequence(hand);
     return;
   }
 
-  if (isDealingInProgress) return;
+  if (isDealingInProgress) {
+    if (currentGameState) currentGameState.myHand = hand;
+    return;
+  }
 
   // When a card arrives, keep player's manual arrangement and preserve their order
-  currentGameState.myHand = hand;
+  if (currentGameState) currentGameState.myHand = hand;
 
   if (isGroupViewActive) {
     playerCardsContainer.style.display = 'none';
@@ -6459,6 +6507,8 @@ function renderPlayerHand(hand) {
 // Dealing animation: Cards fly in one by one from deck face-down, then flip face-up in front of player
 function runDealingSequence(hand) {
   if (!hand || hand.length === 0) return;
+  clearDealingSequenceTimers();
+  const seqId = _dealingSeqId;
   isDealingInProgress = true;
   playerCardsContainer.innerHTML = '';
   playerCardsContainer.style.display = 'block';
@@ -6469,7 +6519,8 @@ function runDealingSequence(hand) {
   const { maxAngle, spacing } = getResponsiveFanGeometry(total);
 
   hand.forEach((card, idx) => {
-    setTimeout(() => {
+    const tDeal = setTimeout(() => {
+      if (seqId !== _dealingSeqId) return;
       const angle = middle > 0 ? ((idx - middle) / middle) * maxAngle : 0;
       const offset = (idx - middle) * spacing;
       const fanStyle = `--angle: ${angle.toFixed(1)}deg; --offset: ${offset.toFixed(0)}px;`;
@@ -6482,7 +6533,8 @@ function runDealingSequence(hand) {
       playCardSound();
 
       // Card lands and flips face-up to reveal rank & suit!
-      setTimeout(() => {
+      const tFlip = setTimeout(() => {
+        if (seqId !== _dealingSeqId) return;
         if (cardEl && cardEl.parentNode) {
           cardEl.classList.remove('face-down');
           cardEl.classList.remove('dealing-anim');
@@ -6490,16 +6542,23 @@ function runDealingSequence(hand) {
           playCardSound();
         }
       }, 240);
+      _dealingTimers.push(tFlip);
 
       // Once all cards have been dealt and flipped, finalize interactive hand!
       if (idx === hand.length - 1) {
-        setTimeout(() => {
+        const tDone = setTimeout(() => {
+          if (seqId !== _dealingSeqId) return;
           isDealingInProgress = false;
           hasPlayedDealingAnim = true;
-          renderPlayerHand(hand);
+          const latestHand = (currentGameState && Array.isArray(currentGameState.myHand) && currentGameState.myHand.length > 0)
+            ? currentGameState.myHand
+            : hand;
+          renderPlayerHand(latestHand);
         }, 550);
+        _dealingTimers.push(tDone);
       }
     }, idx * 75);
+    _dealingTimers.push(tDeal);
   });
 }
 
