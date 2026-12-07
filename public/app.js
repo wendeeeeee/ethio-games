@@ -1221,7 +1221,15 @@ if (playerNameInput) {
 socket.on('connect', () => {
   socket.emit('register_user', { userId, name: playerName, phone: userPhone });
   refreshRoomsList();
-  const savedActiveRoom = localStorage.getItem('conquer_active_room_id');
+  const inGameView = gameView && gameView.style.display !== 'none';
+  if (inGameView && currentGameState && currentGameState.status === 'FINISHED') {
+    return;
+  }
+  const isActivelyInRoom = inGameView && currentRoomId && currentGameState &&
+    (currentGameState.status === 'PLAYING' || currentGameState.status === 'CUTTING_JOKER');
+  const savedActiveRoom = isActivelyInRoom
+    ? currentRoomId
+    : localStorage.getItem('conquer_active_room_id');
   if (savedActiveRoom && userId) {
     socket.emit('reconnect_active_game', { roomId: savedActiveRoom, userId });
   }
@@ -1229,6 +1237,8 @@ socket.on('connect', () => {
 
 // Auto-reconnect response listeners on page refresh
 socket.on('seka_reconnect_success', ({ roomId, status }) => {
+  const alreadyInSameGame = gameView && gameView.style.display !== 'none' &&
+    currentRoomId === roomId && currentGameState && currentGameState.roomId === roomId;
   currentRoomId = roomId;
   localStorage.setItem('conquer_active_room_id', roomId);
   if (status === 'WAITING') {
@@ -1250,10 +1260,14 @@ socket.on('seka_reconnect_success', ({ roomId, status }) => {
   if (sekaLobbySection) sekaLobbySection.style.display = 'none';
   if (conquerLobbySection) conquerLobbySection.style.display = 'none';
   if (lobbyView) lobbyView.style.display = 'none';
-  switchToGameView();
+  if (!alreadyInSameGame) {
+    switchToGameView();
+  }
 });
 
 socket.on('conquer_reconnect_success', ({ roomId, status }) => {
+  const alreadyInSameGame = gameView && gameView.style.display !== 'none' &&
+    currentRoomId === roomId && currentGameState && currentGameState.roomId === roomId;
   currentRoomId = roomId;
   localStorage.setItem('conquer_active_room_id', roomId);
   if (status === 'WAITING') {
@@ -1275,20 +1289,45 @@ socket.on('conquer_reconnect_success', ({ roomId, status }) => {
   if (sekaLobbySection) sekaLobbySection.style.display = 'none';
   if (conquerLobbySection) conquerLobbySection.style.display = 'none';
   if (lobbyView) lobbyView.style.display = 'none';
-  switchToGameView();
+  if (!alreadyInSameGame) {
+    switchToGameView();
+  }
 });
 
-socket.on('active_room_expired', () => {
-  localStorage.removeItem('conquer_active_room_id');
+socket.on('active_room_expired', ({ roomId } = {}) => {
+  const savedId = localStorage.getItem('conquer_active_room_id');
+  if (!roomId || savedId === roomId) {
+    localStorage.removeItem('conquer_active_room_id');
+  }
+  const inGameView = gameView && gameView.style.display !== 'none';
+  if (inGameView) {
+    if (roomId && currentRoomId && roomId !== currentRoomId) {
+      return;
+    }
+    if (currentGameState && currentGameState.status === 'FINISHED') {
+      return;
+    }
+    if (currentGameState && currentGameState.roomId && (!roomId || currentGameState.roomId !== roomId) &&
+        (currentGameState.status === 'PLAYING' || currentGameState.status === 'CUTTING_JOKER')) {
+      return;
+    }
+  }
+  const wasWaitingOnStartupSplash = lobbyView && lobbyView.style.display === 'none' && !inGameView;
   currentRoomId = null;
   currentGameState = null;
-  if (lobbyView) lobbyView.style.display = 'block';
-  if (gameView) gameView.style.display = 'none';
-  if (homeGameSelectView) homeGameSelectView.style.display = 'flex';
-  if (sekaLobbySection) sekaLobbySection.style.display = 'none';
-  if (conquerLobbySection) conquerLobbySection.style.display = 'none';
-  document.documentElement.classList.remove('in-game');
-  document.body.classList.remove('in-game');
+  if (inGameView) {
+    switchToLobbyView();
+    return;
+  }
+  if (wasWaitingOnStartupSplash) {
+    if (lobbyView) lobbyView.style.display = 'block';
+    if (gameView) gameView.style.display = 'none';
+    if (homeGameSelectView) homeGameSelectView.style.display = 'flex';
+    if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+    if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+    document.documentElement.classList.remove('in-game');
+    document.body.classList.remove('in-game');
+  }
 });
 
 socket.on('wallet_update', (wallet) => {
@@ -1388,8 +1427,14 @@ socket.on('error_msg', (msg) => {
 socket.on('room_expired', ({ roomId, message }) => {
   closeWaitingForOpponentModal();
   if (currentWaitingRoomId === roomId) currentWaitingRoomId = null;
-  // Only switch to lobby if the expired room is our current room
-  if (currentRoomId === roomId || !currentRoomId) {
+  if (localStorage.getItem('conquer_active_room_id') === roomId) {
+    localStorage.removeItem('conquer_active_room_id');
+  }
+  const inGameView = gameView && gameView.style.display !== 'none';
+  const playingDifferentRoom = currentGameState && currentGameState.status === 'PLAYING' &&
+    currentGameState.roomId && currentGameState.roomId !== roomId;
+  // Only switch to lobby if the expired room is genuinely our current room (never hijack another game or free-bot launch)
+  if (!playingDifferentRoom && (currentRoomId === roomId || (!currentRoomId && !inGameView))) {
     currentRoomId = null;
     showSortToast(message || '⏳ በ 60 ሰከንድ ውስጥ ተጋጣሚ ስላልገባ ጨዋታው ተሰርዟል! አሁን አዲስ ጨዋታ መፍጠር ይችላሉ።');
     switchToLobbyView();
@@ -1574,7 +1619,8 @@ socket.on('game_state', (state) => {
   }
 
   const iAmEliminated = Array.isArray(state.eliminatedPlayers) && state.eliminatedPlayers.includes(userId);
-  if ((state.status === 'PLAYING' || state.status === 'CUTTING_JOKER') && !iAmEliminated) {
+  const isBotRoom = String(state.roomId || '').includes('bot');
+  if ((state.status === 'PLAYING' || state.status === 'CUTTING_JOKER') && !iAmEliminated && !isBotRoom) {
     localStorage.setItem('conquer_active_room_id', state.roomId);
   } else if (state.status === 'FINISHED' || state.status === 'EXPIRED' || iAmEliminated) {
     localStorage.removeItem('conquer_active_room_id');
@@ -1592,6 +1638,11 @@ socket.on('game_state', (state) => {
       showActiveGameReturnBanner(state.roomId, deadline, 'CONQUER');
     } else {
       hideActiveGameReturnBanner();
+      if (homeGameSelectView) homeGameSelectView.style.display = 'none';
+      if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+      if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+      if (damaLobbySection) damaLobbySection.style.display = 'none';
+      if (lobbyView) lobbyView.style.display = 'none';
       if (gameView && gameView.style.display === 'none') {
         switchToGameView();
       }
@@ -1686,7 +1737,11 @@ socket.on('seka_room_created', ({ roomId, expiresAt, isBot, stakeAmount }) => {
   isCreatingSekaRoom = false;
   hideActiveGameReturnBanner();
   currentRoomId = roomId;
-  localStorage.setItem('conquer_active_room_id', roomId);
+  if (!isBot && !String(roomId || '').includes('bot')) {
+    localStorage.setItem('conquer_active_room_id', roomId);
+  } else {
+    localStorage.removeItem('conquer_active_room_id');
+  }
   if (isBot) {
     switchToGameView();
   } else {
@@ -1714,7 +1769,8 @@ socket.on('seka_game_state', (state) => {
     return;
   }
   const iAmEliminated = Array.isArray(state.eliminatedPlayers) && state.eliminatedPlayers.includes(userId);
-  if (state.status === 'PLAYING' && !iAmEliminated) {
+  const isBotRoom = String(state.roomId || '').includes('bot');
+  if (state.status === 'PLAYING' && !iAmEliminated && !isBotRoom) {
     localStorage.setItem('conquer_active_room_id', state.roomId);
   } else if (state.status === 'FINISHED' || state.status === 'EXPIRED' || iAmEliminated) {
     localStorage.removeItem('conquer_active_room_id');
@@ -1779,7 +1835,11 @@ socket.on('dama_room_created', ({ roomId, isBot }) => {
   currentRoomId = roomId;
   selectedDamaSquare = null;
   isDamaEfetaMode = false;
-  localStorage.setItem('conquer_active_room_id', roomId);
+  if (!isBot && !String(roomId || '').includes('bot')) {
+    localStorage.setItem('conquer_active_room_id', roomId);
+  } else {
+    localStorage.removeItem('conquer_active_room_id');
+  }
   if (isBot) {
     switchToGameView();
   } else {
@@ -1795,8 +1855,35 @@ socket.on('dama_efeta_hit', ({ message }) => {
   playCardSound();
 });
 
-socket.on('dama_reconnect_success', ({ roomId }) => {
+socket.on('dama_reconnect_success', ({ roomId, status }) => {
+  const alreadyInSameGame = gameView && gameView.style.display !== 'none' &&
+    currentRoomId === roomId && currentGameState && currentGameState.roomId === roomId;
   currentRoomId = roomId;
+  localStorage.setItem('conquer_active_room_id', roomId);
+  if (status === 'WAITING') {
+    currentWaitingRoomId = roomId;
+    lastLobbyGameType = 'DAMA';
+    localStorage.setItem('conquer_last_game_type', 'DAMA');
+    if (gameView) gameView.style.display = 'none';
+    if (lobbyView) lobbyView.style.display = 'block';
+    if (homeGameSelectView) homeGameSelectView.style.display = 'none';
+    if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+    if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+    if (damaLobbySection) damaLobbySection.style.display = 'block';
+    refreshDamaRoomsList();
+    return;
+  }
+  isTemporarilyOut = false;
+  activeGameReturnRoomId = null;
+  hideActiveGameReturnBanner();
+  if (homeGameSelectView) homeGameSelectView.style.display = 'none';
+  if (sekaLobbySection) sekaLobbySection.style.display = 'none';
+  if (conquerLobbySection) conquerLobbySection.style.display = 'none';
+  if (damaLobbySection) damaLobbySection.style.display = 'none';
+  if (lobbyView) lobbyView.style.display = 'none';
+  if (!alreadyInSameGame) {
+    switchToGameView();
+  }
 });
 
 socket.on('dama_game_state', (state) => {
@@ -1817,7 +1904,8 @@ socket.on('dama_game_state', (state) => {
     return;
   }
   const iAmEliminated = Array.isArray(state.eliminatedPlayers) && state.eliminatedPlayers.includes(userId);
-  if (state.status === 'PLAYING' && !iAmEliminated) {
+  const isBotRoom = String(state.roomId || '').includes('bot');
+  if (state.status === 'PLAYING' && !iAmEliminated && !isBotRoom) {
     localStorage.setItem('conquer_active_room_id', state.roomId);
   } else if (state.status === 'FINISHED' || state.status === 'EXPIRED' || iAmEliminated) {
     localStorage.removeItem('conquer_active_room_id');
@@ -1901,7 +1989,7 @@ if (localStorage.getItem('conquer_active_room_id')) {
   if (damaLobbySection) damaLobbySection.style.display = 'none';
   if (lobbyView) lobbyView.style.display = 'none';
 
-  // Safety fallback: if reconnect doesn't respond within 5 seconds, restore lobby
+  // Safety fallback: if reconnect doesn't respond within 10 seconds, restore lobby
   setTimeout(() => {
     if (lobbyView && lobbyView.style.display === 'none' && (!gameView || gameView.style.display === 'none')) {
       localStorage.removeItem('conquer_active_room_id');
@@ -1910,8 +1998,11 @@ if (localStorage.getItem('conquer_active_room_id')) {
       if (homeGameSelectView) homeGameSelectView.style.display = 'flex';
       document.documentElement.classList.remove('in-game');
       document.body.classList.remove('in-game');
+      if (socket && socket.connected && userId) {
+        socket.emit('reconnect_active_game', { roomId: null, userId });
+      }
     }
-  }, 5000);
+  }, 10000);
 }
 
 if (homeSekaBtn) {
@@ -2011,6 +2102,8 @@ if (playDamaBotBtn) {
   playDamaBotBtn.addEventListener('click', () => {
     lastLobbyGameType = 'DAMA';
     localStorage.setItem('conquer_last_game_type', 'DAMA');
+    localStorage.removeItem('conquer_active_room_id');
+    currentRoomId = null;
     const dModeEl = document.getElementById('damaModeSelect');
     const damaMode = dModeEl ? dModeEl.value : 'egregna';
     playCardSound();
@@ -2098,6 +2191,8 @@ if (createSekaRoomBtn) {
 if (playSekaBotBtn) {
   playSekaBotBtn.addEventListener('click', () => {
     const sName = playerName || 'ተጫዋች';
+    localStorage.removeItem('conquer_active_room_id');
+    currentRoomId = null;
     playCardSound();
     socket.emit('play_seka_bot', { userId, name: sName, stakeAmount: 0 });
   });
@@ -2743,6 +2838,8 @@ if (playBotBtn) {
     }
     lastLobbyGameType = 'CONQUER';
     localStorage.setItem('conquer_last_game_type', 'CONQUER');
+    localStorage.removeItem('conquer_active_room_id');
+    currentRoomId = null;
     playCardSound();
     socket.emit('play_vs_bot', { userId, name: playerName || 'ተጫዋች', stakeAmount: 0 });
     switchToGameView();
@@ -2969,6 +3066,7 @@ window.joinDamaRoom = function (roomId) {
   }
   pendingJoinRoomId = roomId;
   currentRoomId = roomId;
+  localStorage.setItem('conquer_active_room_id', roomId);
   selectedDamaSquare = null;
   playCardSound();
   socket.emit('join_dama_room', { roomId, userId, name: playerName || 'ተጫዋች' });
@@ -2980,6 +3078,7 @@ window.joinRoom = function (roomId) {
   }
   pendingJoinRoomId = roomId;
   currentRoomId = roomId;
+  localStorage.setItem('conquer_active_room_id', roomId);
   playCardSound();
   socket.emit('join_room', { roomId, userId, name: playerName || 'ተጫዋች' });
 };
@@ -2991,6 +3090,7 @@ window.joinSekaRoom = function (roomId) {
   const sName = playerName || 'ተጫዋች';
   pendingJoinRoomId = roomId;
   currentRoomId = roomId;
+  localStorage.setItem('conquer_active_room_id', roomId);
   playCardSound();
   socket.emit('join_seka_room', { roomId, userId, name: sName });
 };

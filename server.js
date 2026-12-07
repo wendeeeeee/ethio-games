@@ -1152,6 +1152,8 @@ function rebindUserSocketsInRooms(userId, socket) {
   const syncMap = (roomMap, gameType, stateEvent) => {
     roomMap.forEach((room, rId) => {
       if (!room || room.status === 'FINISHED' || room.status === 'EXPIRED') return;
+      const isEliminated = room.eliminatedPlayers && room.eliminatedPlayers.has(userId);
+      if (isEliminated) return;
       const p = room.players && room.players.find(pl => pl && pl.id === userId);
       const isParticipant = !!p || (room.creator && room.creator.id === userId) || (room.joiner && room.joiner.id === userId);
       if (!isParticipant) return;
@@ -2268,71 +2270,55 @@ io.on('connection', (socket) => {
   });
 
   // Handle automatic reconnection on page refresh (F5 / reload)
+  function tryReconnectIntoRoom(room, rId, userId, gameType, successEvent, stateEvent, broadcastFn) {
+    if (!room || room.status === 'FINISHED' || room.status === 'EXPIRED') return false;
+    const pObj = room.players ? room.players.find(p => p && p.id === userId) : null;
+    const isPlayer = !!pObj || (room.creator && room.creator.id === userId) || (room.joiner && room.joiner.id === userId);
+    const isEliminated = room.eliminatedPlayers && room.eliminatedPlayers.has(userId);
+    const validStatuses = gameType === 'CONQUER'
+      ? (room.status === 'PLAYING' || room.status === 'WAITING' || room.status === 'CUTTING_JOKER')
+      : (room.status === 'PLAYING' || room.status === 'WAITING');
+    if (!isPlayer || isEliminated || !validStatuses) return false;
+
+    if (pObj) pObj.socketId = socket.id;
+    if (room.creator && room.creator.id === userId) {
+      room.creator.socketId = socket.id;
+      room._creatorDisconnected = false;
+    }
+    if (room.joiner && room.joiner.id === userId) room.joiner.socketId = socket.id;
+    const pName = pObj ? pObj.name : ((room.creator && room.creator.id === userId) ? room.creator.name : (room.joiner ? room.joiner.name : ''));
+    socketPlayerMap.set(socket.id, { userId, name: pName, roomId: rId, gameType });
+    socket.join(rId);
+    socket.emit(successEvent, { roomId: rId, status: room.status });
+    if (room.status !== 'WAITING') {
+      if (room._cuttingLeaveTimeouts && room._cuttingLeaveTimeouts[userId]) {
+        clearTimeout(room._cuttingLeaveTimeouts[userId]);
+        delete room._cuttingLeaveTimeouts[userId];
+      }
+      if (typeof room.playerReturn === 'function') room.playerReturn(userId);
+      const statePayload = gameType === 'CONQUER' ? room.getClientState(userId) : room.getPublicState(userId);
+      socket.emit(stateEvent, statePayload);
+      broadcastFn(room);
+    }
+    return true;
+  }
+
   socket.on('reconnect_active_game', ({ roomId, userId }) => {
-    if (!roomId || !userId) return;
-    const dRoom = damaRooms.get(roomId);
-    if (dRoom) {
-      const isPlayer = dRoom.players && dRoom.players.some(p => p.id === userId);
-      if (isPlayer && (dRoom.status === 'PLAYING' || dRoom.status === 'WAITING')) {
-        const p = dRoom.players.find(pl => pl.id === userId);
-        if (p) p.socketId = socket.id;
-        if (dRoom.creator && dRoom.creator.id === userId) dRoom.creator.socketId = socket.id;
-        if (dRoom.joiner && dRoom.joiner.id === userId) dRoom.joiner.socketId = socket.id;
-        socketPlayerMap.set(socket.id, { userId, name: p ? p.name : '', roomId, gameType: 'DAMA' });
-        socket.join(roomId);
-        socket.emit('dama_reconnect_success', { roomId, status: dRoom.status });
-        if (dRoom.status === 'PLAYING') {
-          dRoom.playerReturn(userId);
-          socket.emit('dama_game_state', dRoom.getPublicState(userId));
-          broadcastDamaRoomUpdate(dRoom);
-        }
-        return;
-      }
+    if (!userId) return;
+    if (roomId) {
+      if (tryReconnectIntoRoom(damaRooms.get(roomId), roomId, userId, 'DAMA', 'dama_reconnect_success', 'dama_game_state', broadcastDamaRoomUpdate)) return;
+      if (tryReconnectIntoRoom(sekaRooms.get(roomId), roomId, userId, 'SEKA', 'seka_reconnect_success', 'seka_game_state', broadcastSekaRoomUpdate)) return;
+      if (tryReconnectIntoRoom(rooms.get(roomId), roomId, userId, 'CONQUER', 'conquer_reconnect_success', 'game_state', broadcastRoomUpdate)) return;
     }
-    const sRoom = sekaRooms.get(roomId);
-    if (sRoom) {
-      const isPlayer = sRoom.players && sRoom.players.some(p => p.id === userId);
-      const isEliminated = sRoom.eliminatedPlayers && sRoom.eliminatedPlayers.has(userId);
-      if (isPlayer && !isEliminated && (sRoom.status === 'PLAYING' || sRoom.status === 'WAITING')) {
-        const p = sRoom.players.find(p => p.id === userId);
-        if (p) p.socketId = socket.id;
-        if (sRoom.creator && sRoom.creator.id === userId) sRoom.creator.socketId = socket.id;
-        if (sRoom.joiner && sRoom.joiner.id === userId) sRoom.joiner.socketId = socket.id;
-        socketPlayerMap.set(socket.id, { userId, name: p ? p.name : '', roomId, gameType: 'SEKA' });
-        socket.join(roomId);
-        socket.emit('seka_reconnect_success', { roomId, status: sRoom.status });
-        if (sRoom.status === 'PLAYING') {
-          sRoom.playerReturn(userId);
-          socket.emit('seka_game_state', sRoom.getPublicState(userId));
-          broadcastSekaRoomUpdate(sRoom);
-        }
-        return;
-      }
+    // Fallback: even if client held a stale/expired roomId, recover into any live room where userId is actively playing!
+    for (const [rId, r] of sekaRooms.entries()) {
+      if (r && !r.isFreeBot && tryReconnectIntoRoom(r, rId, userId, 'SEKA', 'seka_reconnect_success', 'seka_game_state', broadcastSekaRoomUpdate)) return;
     }
-    const cRoom = rooms.get(roomId);
-    if (cRoom) {
-      const pObj = cRoom.players ? cRoom.players.find(p => p.id === userId) : null;
-      const isPlayer = !!pObj || (cRoom.creator && cRoom.creator.id === userId) || (cRoom.joiner && cRoom.joiner.id === userId);
-      const isEliminated = cRoom.eliminatedPlayers && cRoom.eliminatedPlayers.has(userId);
-      if (isPlayer && !isEliminated && (cRoom.status === 'PLAYING' || cRoom.status === 'WAITING' || cRoom.status === 'CUTTING_JOKER')) {
-        if (pObj) pObj.socketId = socket.id;
-        if (cRoom.creator && cRoom.creator.id === userId) cRoom.creator.socketId = socket.id;
-        if (cRoom.joiner && cRoom.joiner.id === userId) cRoom.joiner.socketId = socket.id;
-        const pName = pObj ? pObj.name : ((cRoom.creator && cRoom.creator.id === userId) ? cRoom.creator.name : (cRoom.joiner ? cRoom.joiner.name : ''));
-        socketPlayerMap.set(socket.id, { userId, name: pName, roomId, gameType: 'CONQUER' });
-        socket.join(roomId);
-        socket.emit('conquer_reconnect_success', { roomId, status: cRoom.status });
-        if (cRoom.status !== 'WAITING') {
-          if (cRoom._cuttingLeaveTimeouts && cRoom._cuttingLeaveTimeouts[userId]) {
-            clearTimeout(cRoom._cuttingLeaveTimeouts[userId]);
-            delete cRoom._cuttingLeaveTimeouts[userId];
-          }
-          cRoom.playerReturn(userId);
-          socket.emit('game_state', cRoom.getClientState(userId));
-          broadcastRoomUpdate(cRoom);
-        }
-        return;
-      }
+    for (const [rId, r] of rooms.entries()) {
+      if (r && !r.isFreeBot && tryReconnectIntoRoom(r, rId, userId, 'CONQUER', 'conquer_reconnect_success', 'game_state', broadcastRoomUpdate)) return;
+    }
+    for (const [rId, r] of damaRooms.entries()) {
+      if (r && !r.isFreeBot && tryReconnectIntoRoom(r, rId, userId, 'DAMA', 'dama_reconnect_success', 'dama_game_state', broadcastDamaRoomUpdate)) return;
     }
     socket.emit('active_room_expired', { roomId });
   });
