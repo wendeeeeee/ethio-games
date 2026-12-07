@@ -1098,16 +1098,65 @@ function findLiveSocketForUser(userId) {
   return null;
 }
 
+function inferWaitingGameType(roomMap) {
+  if (roomMap === sekaRooms) return 'SEKA';
+  if (roomMap === damaRooms) return 'DAMA';
+  return 'CONQUER';
+}
+
+// Cleanly remove a non-creator participant from a WAITING room (e.g. 2/3 -> 1/3) without hurting the creator
+function removeJoinerFromWaitingRoom(room, gameType, userId) {
+  if (!room || room.status !== 'WAITING' || !userId) return false;
+  if (room.creator && room.creator.id === userId) return false;
+  const idx = (room.players || []).findIndex(p => p && p.id === userId);
+  if (idx === -1) return false;
+
+  const [removedPlayer] = room.players.splice(idx, 1);
+  if (room.hands && Object.prototype.hasOwnProperty.call(room.hands, userId)) {
+    delete room.hands[userId];
+  }
+  if (room.tableMelds && Object.prototype.hasOwnProperty.call(room.tableMelds, userId)) {
+    delete room.tableMelds[userId];
+  }
+  room.joiner = room.players.find(p => p && (!room.creator || p.id !== room.creator.id)) || null;
+  if (gameType === 'CONQUER') {
+    room.joinerHand = (room.joiner && room.hands) ? (room.hands[room.joiner.id] || []) : [];
+  }
+
+  socketPlayerMap.forEach((pInfo, sId) => {
+    if (pInfo.userId === userId && pInfo.roomId === room.roomId) {
+      pInfo.roomId = null;
+      const sock = io.sockets.sockets.get(sId);
+      if (sock) sock.leave(room.roomId);
+    }
+  });
+  if (removedPlayer && removedPlayer.socketId) {
+    const sock = io.sockets.sockets.get(removedPlayer.socketId);
+    if (sock) sock.leave(room.roomId);
+  }
+
+  if (gameType === 'CONQUER') broadcastRoomUpdate(room);
+  else if (gameType === 'SEKA') broadcastSekaRoomUpdate(room);
+  else if (gameType === 'DAMA') broadcastDamaRoomUpdate(room);
+
+  return true;
+}
+
 function ensureWaitingRoomParticipantsAlive(room, roomMap) {
   if (!room || room.status !== 'WAITING') return false;
-  for (const p of (room.players || [])) {
+  const gameType = inferWaitingGameType(roomMap);
+  const participants = [...(room.players || [])];
+  let removedJoiner = false;
+
+  for (const p of participants) {
     if (!p || p.isBot) continue;
+    const isCreator = !!(room.creator && room.creator.id === p.id);
     let sock = p.socketId ? io.sockets.sockets.get(p.socketId) : null;
     if (!sock || !sock.connected) {
       const liveSock = findLiveSocketForUser(p.id);
       if (liveSock) {
         p.socketId = liveSock.id;
-        if (room.creator && room.creator.id === p.id) {
+        if (isCreator) {
           room.creator.socketId = liveSock.id;
           room._creatorDisconnected = false;
         }
@@ -1115,17 +1164,28 @@ function ensureWaitingRoomParticipantsAlive(room, roomMap) {
         liveSock.join(room.roomId);
         sock = liveSock;
       }
-    } else if (room.creator && room.creator.id === p.id) {
+    } else if (isCreator) {
       room._creatorDisconnected = false;
     }
-    if (!sock || !sock.connected) {
-      if (room.expireTimeout) clearTimeout(room.expireTimeout);
-      room.clearAllTimers();
-      room.status = 'EXPIRED';
-      walletManager.refundEscrow(room.roomId);
-      roomMap.delete(room.roomId);
-      io.emit('rooms_updated');
-      return false;
+
+    if (isCreator) {
+      if (!sock || !sock.connected) {
+        if (room.expireTimeout) clearTimeout(room.expireTimeout);
+        room.clearAllTimers();
+        room.status = 'EXPIRED';
+        walletManager.refundEscrow(room.roomId);
+        roomMap.delete(room.roomId);
+        io.emit('rooms_updated');
+        return false;
+      }
+    } else {
+      // Evict only the stale/busy non-creator joiner so the room stays open (e.g. 2/3 -> 1/3)
+      const busyElsewhere = hasActivePlayingOrCuttingRoom(p.id, room.roomId).blocked;
+      if (!sock || !sock.connected || busyElsewhere) {
+        if (removeJoinerFromWaitingRoom(room, gameType, p.id)) {
+          removedJoiner = true;
+        }
+      }
     }
   }
   if (room._creatorDisconnected) {
@@ -1144,6 +1204,7 @@ function ensureWaitingRoomParticipantsAlive(room, roomMap) {
       return false;
     }
   }
+  if (removedJoiner) io.emit('rooms_updated');
   return true;
 }
 
@@ -1183,19 +1244,22 @@ function rebindUserSocketsInRooms(userId, socket) {
 // Serialize room creation per user so double-taps/concurrent emits can never create duplicate WAITING rooms
 const _creatingRoomUsers = new Set();
 
-function hasActivePlayingOrCuttingRoom(userId) {
+function hasActivePlayingOrCuttingRoom(userId, excludeRoomId = null) {
   if (!userId) return { blocked: false };
-  for (const [, r] of rooms.entries()) {
+  for (const [rId, r] of rooms.entries()) {
+    if (rId === excludeRoomId) continue;
     if ((r.status === 'PLAYING' || r.status === 'CUTTING_JOKER') && !r.isFreeBot && r.players && r.players.some(p => p && p.id === userId) && !r.eliminatedPlayers?.has(userId)) {
       return { blocked: true, message: '⚠️ መጀመሪያ የጀመርከውን Conquer ጨዋታ ጨርስ!' };
     }
   }
-  for (const [, r] of sekaRooms.entries()) {
+  for (const [rId, r] of sekaRooms.entries()) {
+    if (rId === excludeRoomId) continue;
     if (r.status === 'PLAYING' && !r.isFreeBot && r.players && r.players.some(p => p && p.id === userId) && !r.eliminatedPlayers?.has(userId)) {
       return { blocked: true, message: '⚠️ መጀመሪያ የጀመርከውን Seka ጨዋታ ጨርስ!' };
     }
   }
-  for (const [, r] of damaRooms.entries()) {
+  for (const [rId, r] of damaRooms.entries()) {
+    if (rId === excludeRoomId) continue;
     if (r.status === 'PLAYING' && !r.isFreeBot && r.players && r.players.some(p => p && p.id === userId)) {
       return { blocked: true, message: '⚠️ መጀመሪያ የጀመርከውን ዳማ ጨዋታ ጨርስ!' };
     }
@@ -1203,34 +1267,66 @@ function hasActivePlayingOrCuttingRoom(userId) {
   return { blocked: false };
 }
 
-function expireUserWaitingRooms(userId, excludeRoomId = null) {
+function cleanupUserWaitingParticipation(userId, excludeRoomId = null, options = {}) {
   if (!userId) return;
-  let removed = false;
-  const sweep = (roomMap) => {
+  const {
+    cancelCreated = true,
+    removeJoined = true,
+    emitLobbyUpdate = true,
+    createdCancelMessage = 'ℹ️ ጨዋታው ተሰርዟል (ፈጣሪው ሌላ ጨዋታ ጀምሯል)።'
+  } = options;
+  let changed = false;
+  const tables = [
+    { roomMap: rooms, gameType: 'CONQUER' },
+    { roomMap: sekaRooms, gameType: 'SEKA' },
+    { roomMap: damaRooms, gameType: 'DAMA' }
+  ];
+  for (const { roomMap, gameType } of tables) {
     for (const [rId, r] of roomMap.entries()) {
-      if (rId === excludeRoomId) continue;
-      if (r && r.status === 'WAITING' && r.creator && r.creator.id === userId) {
+      if (rId === excludeRoomId || !r || r.status !== 'WAITING') continue;
+      if (cancelCreated && r.creator && r.creator.id === userId) {
         if (r.expireTimeout) clearTimeout(r.expireTimeout);
         r.clearAllTimers();
         r.status = 'EXPIRED';
         walletManager.refundEscrow(r.roomId);
         for (const p of (r.players || [])) {
           if (p && p.socketId && p.id !== userId) {
-            io.to(p.socketId).emit('room_expired', { roomId: rId, message: 'ℹ️ ጨዋታው ተሰርዟል (ፈጣሪው ሌላ ጨዋታ ጀምሯል)።' });
+            io.to(p.socketId).emit('room_expired', { roomId: rId, message: createdCancelMessage });
           }
         }
-        socketPlayerMap.forEach((pInfo) => {
-          if (pInfo.userId === userId && pInfo.roomId === rId) pInfo.roomId = null;
+        socketPlayerMap.forEach((pInfo, sId) => {
+          if (pInfo.roomId === rId) {
+            pInfo.roomId = null;
+            const sock = io.sockets.sockets.get(sId);
+            if (sock) sock.leave(rId);
+          }
         });
         roomMap.delete(rId);
-        removed = true;
+        changed = true;
+      } else if (removeJoined && r.players && r.players.some(p => p && p.id === userId)) {
+        if (removeJoinerFromWaitingRoom(r, gameType, userId)) {
+          changed = true;
+        }
       }
     }
-  };
-  sweep(rooms);
-  sweep(sekaRooms);
-  sweep(damaRooms);
-  if (removed) io.emit('rooms_updated');
+  }
+  if (changed && emitLobbyUpdate) io.emit('rooms_updated');
+}
+
+function expireUserWaitingRooms(userId, excludeRoomId = null) {
+  cleanupUserWaitingParticipation(userId, excludeRoomId, {
+    cancelCreated: true,
+    removeJoined: true,
+    emitLobbyUpdate: true
+  });
+}
+
+function removeUserAsJoinerFromWaitingRooms(userId, excludeRoomId = null) {
+  cleanupUserWaitingParticipation(userId, excludeRoomId, {
+    cancelCreated: false,
+    removeJoined: true,
+    emitLobbyUpdate: true
+  });
 }
 
 // Socket.io Events
@@ -1313,6 +1409,7 @@ io.on('connection', (socket) => {
         return socket.emit('error_msg', '⏳ ቀድሞ የፈጠሩት ጨዋታ አለ! ጊዜው እስኪያልቅ (Expire እስኪያደርግ) ድረስ ሌላ ጨዋታ መፍጠር አይችሉም።');
       }
 
+      removeUserAsJoinerFromWaitingRooms(userId);
       const roomId = generateUniqueRoomId('room', rooms);
       const room = new GameRoom(roomId, { id: userId, name, socketId: socket.id }, stake, numPlayers, {
         jokerDouble: hasJokerDouble,
@@ -1353,21 +1450,37 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Leave Conquer Waiting Room
-  socket.on('leave_room', ({ roomId, userId }) => {
-    const room = rooms.get(roomId);
-    if (room && room.status === 'WAITING' && room.creator && userId && room.creator.id === userId && isSocketOwner(socket, room, userId)) {
+  function handleLeaveWaitingRoom(roomMap, gameType, roomId, userId) {
+    const room = roomMap.get(roomId);
+    if (!room || room.status !== 'WAITING' || !userId || !isSocketOwner(socket, room, userId)) return;
+    if (room.creator && room.creator.id === userId) {
       if (room.expireTimeout) clearTimeout(room.expireTimeout);
       room.clearAllTimers();
       room.status = 'EXPIRED';
       walletManager.refundEscrow(room.roomId);
       io.to(roomId).emit('room_expired', { roomId, message: '❌ ጨዋታው በፈጣሪው ተሰርዟል።' });
-      rooms.delete(roomId);
+      roomMap.delete(roomId);
       io.emit('rooms_updated');
       broadcastWallet(userId);
+      socketPlayerMap.forEach((pInfo, sId) => {
+        if (pInfo.roomId === roomId) {
+          pInfo.roomId = null;
+          const sock = io.sockets.sockets.get(sId);
+          if (sock) sock.leave(roomId);
+        }
+      });
+    } else if (room.players && room.players.some(p => p && p.id === userId)) {
+      if (removeJoinerFromWaitingRoom(room, gameType, userId)) {
+        io.emit('rooms_updated');
+      }
       const pInfo = socketPlayerMap.get(socket.id);
       if (pInfo && pInfo.roomId === roomId) pInfo.roomId = null;
     }
+  }
+
+  // Leave Conquer Waiting Room
+  socket.on('leave_room', ({ roomId, userId }) => {
+    handleLeaveWaitingRoom(rooms, 'CONQUER', roomId, userId);
   });
 
   function cleanupUserFreeBotGames(userId, activeSock = null, onlyRoomId = null) {
@@ -1397,89 +1510,34 @@ io.on('connection', (socket) => {
     sweepMap(damaRooms);
   }
 
-  // Helper: cancel any WAITING room created by userId before they join another room, and block if already PLAYING
+  // Helper: clean up any WAITING room participation (creator OR joiner) before user joins another room, and block if already PLAYING
   function prepareUserToJoinRoom(userId, targetRoomId) {
     cleanupUserFreeBotGames(userId, socket);
-    for (const [rId, r] of rooms.entries()) {
-      if (rId === targetRoomId) continue;
-      if ((r.status === 'PLAYING' || r.status === 'CUTTING_JOKER') && !r.isFreeBot && r.players && r.players.some(p => p.id === userId) && !r.eliminatedPlayers?.has(userId)) {
-        return { blocked: true, message: '⚠️ መጀመሪያ የጀመርከውን Conquer ጨዋታ ጨርስ!' };
-      }
-      if (r.status === 'WAITING' && r.creator && r.creator.id === userId) {
-        if (r.expireTimeout) clearTimeout(r.expireTimeout);
-        r.clearAllTimers();
-        r.status = 'EXPIRED';
-        walletManager.refundEscrow(r.roomId);
-        // Notify other players in this room (NOT the user joining the new room)
-        for (const p of r.players) {
-          if (p && p.socketId && p.id !== userId) {
-            io.to(p.socketId).emit('room_expired', { roomId: rId, message: 'ℹ️ ጨዋታው ተሰርዟል (ፈጣሪው ሌላ ጨዋታ ገብቷል)።' });
-          }
-        }
-        // Clear the leaving user's socketPlayerMap for this old room
-        socketPlayerMap.forEach((pInfo, sId) => {
-          if (pInfo.userId === userId && pInfo.roomId === rId) pInfo.roomId = null;
-        });
-        rooms.delete(rId);
-        io.emit('rooms_updated');
-      }
-    }
-    for (const [rId, r] of sekaRooms.entries()) {
-      if (rId === targetRoomId) continue;
-      if (r.status === 'PLAYING' && !r.isFreeBot && r.players && r.players.some(p => p.id === userId) && !r.eliminatedPlayers?.has(userId)) {
-        return { blocked: true, message: '⚠️ መጀመሪያ የጀመርከውን Seka ጨዋታ ጨርስ!' };
-      }
-      if (r.status === 'WAITING' && r.creator && r.creator.id === userId) {
-        if (r.expireTimeout) clearTimeout(r.expireTimeout);
-        r.clearAllTimers();
-        r.status = 'EXPIRED';
-        walletManager.refundEscrow(r.roomId);
-        // Notify other players in this room (NOT the user joining the new room)
-        for (const p of r.players) {
-          if (p && p.socketId && p.id !== userId) {
-            io.to(p.socketId).emit('room_expired', { roomId: rId, message: 'ℹ️ ጨዋታው ተሰርዟል (ፈጣሪው ሌላ ጨዋታ ገብቷል)።' });
-          }
-        }
-        // Clear the leaving user's socketPlayerMap for this old room
-        socketPlayerMap.forEach((pInfo, sId) => {
-          if (pInfo.userId === userId && pInfo.roomId === rId) pInfo.roomId = null;
-        });
-        sekaRooms.delete(rId);
-        io.emit('rooms_updated');
-      }
-    }
-    for (const [rId, r] of damaRooms.entries()) {
-      if (rId === targetRoomId) continue;
-      if (r.status === 'PLAYING' && !r.isFreeBot && r.players && r.players.some(p => p.id === userId)) {
-        return { blocked: true, message: '⚠️ መጀመሪያ የጀመርከውን ዳማ ጨዋታ ጨርስ!' };
-      }
-      if (r.status === 'WAITING' && r.creator && r.creator.id === userId) {
-        if (r.expireTimeout) clearTimeout(r.expireTimeout);
-        r.clearAllTimers();
-        r.status = 'EXPIRED';
-        walletManager.refundEscrow(r.roomId);
-        for (const p of r.players) {
-          if (p && p.socketId && p.id !== userId) {
-            io.to(p.socketId).emit('room_expired', { roomId: rId, message: 'ℹ️ ጨዋታው ተሰርዟል (ፈጣሪው ሌላ ጨዋታ ገብቷል)።' });
-          }
-        }
-        socketPlayerMap.forEach((pInfo, sId) => {
-          if (pInfo.userId === userId && pInfo.roomId === rId) pInfo.roomId = null;
-        });
-        damaRooms.delete(rId);
-        io.emit('rooms_updated');
-      }
-    }
+    const activeCheck = hasActivePlayingOrCuttingRoom(userId, targetRoomId);
+    if (activeCheck.blocked) return activeCheck;
+
+    cleanupUserWaitingParticipation(userId, targetRoomId, {
+      cancelCreated: true,
+      removeJoined: true,
+      emitLobbyUpdate: true,
+      createdCancelMessage: 'ℹ️ ጨዋታው ተሰርዟል (ፈጣሪው ሌላ ጨዋታ ገብቷል)።'
+    });
     return { blocked: false };
   }
 
   // Join Table
   socket.on('join_room', async ({ roomId, userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
+    if (!userId) return;
     const room = rooms.get(roomId);
     if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Room expired or not found');
+    const userKey = String(userId);
+    if (_creatingRoomUsers.has(userKey)) {
+      return socket.emit('error_msg', '⏳ ጥያቄዎ እየተሰራ ነው፤ ትንሽ ይጠብቁ...');
+    }
     if (room._joiningLock) return socket.emit('error_msg', '⏳ ጨዋታው እየተጀመረ ነው፤ ትንሽ ይጠብቁ...');
 
+    _creatingRoomUsers.add(userKey);
     room._joiningLock = true;
     try {
       await walletManager.ensureLoaded();
@@ -1563,6 +1621,7 @@ io.on('connection', (socket) => {
       broadcastRoomUpdate(room);
     } finally {
       room._joiningLock = false;
+      _creatingRoomUsers.delete(userKey);
     }
   });
 
@@ -1570,6 +1629,7 @@ io.on('connection', (socket) => {
   socket.on('play_vs_bot', ({ userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
     cleanupUserFreeBotGames(userId, socket);
+    removeUserAsJoinerFromWaitingRooms(userId);
     const roomId = `bot_room_${Math.floor(1000 + Math.random() * 9000)}`;
     const room = new GameRoom(roomId, { id: userId, name, socketId: socket.id }, 0);
     room.isFreeBot = true;
@@ -1798,6 +1858,7 @@ io.on('connection', (socket) => {
         return socket.emit('error_msg', '⏳ ቀድሞ የፈጠሩት ጨዋታ አለ! ጊዜው እስኪያልቅ (Expire እስኪያደርግ) ድረስ ሌላ ጨዋታ መፍጠር አይችሉም።');
       }
 
+      removeUserAsJoinerFromWaitingRooms(userId);
       const roomId = generateUniqueRoomId('seka', sekaRooms);
       const numPlayers = Number(maxPlayers) === 3 ? 3 : 2;
       const room = new SekaGameRoom(roomId, { id: userId, name, socketId: socket.id }, stake, numPlayers, {
@@ -1841,10 +1902,16 @@ io.on('connection', (socket) => {
   // Join Seka Table
   socket.on('join_seka_room', async ({ roomId, userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
+    if (!userId) return;
     const room = sekaRooms.get(roomId);
     if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Seka room expired or not found');
+    const userKey = String(userId);
+    if (_creatingRoomUsers.has(userKey)) {
+      return socket.emit('error_msg', '⏳ ጥያቄዎ እየተሰራ ነው፤ ትንሽ ይጠብቁ...');
+    }
     if (room._joiningLock) return socket.emit('error_msg', '⏳ ጨዋታው እየተጀመረ ነው፤ ትንሽ ይጠብቁ...');
 
+    _creatingRoomUsers.add(userKey);
     room._joiningLock = true;
     try {
       await walletManager.ensureLoaded();
@@ -1903,6 +1970,7 @@ io.on('connection', (socket) => {
       broadcastSekaRoomUpdate(room);
     } finally {
       room._joiningLock = false;
+      _creatingRoomUsers.delete(userKey);
     }
   });
 
@@ -1910,6 +1978,7 @@ io.on('connection', (socket) => {
   socket.on('play_seka_bot', ({ userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
     cleanupUserFreeBotGames(userId, socket);
+    removeUserAsJoinerFromWaitingRooms(userId);
     const roomId = `seka_bot_${Math.floor(1000 + Math.random() * 9000)}`;
     const room = new SekaGameRoom(roomId, { id: userId, name, socketId: socket.id }, 0);
     room.isFreeBot = true;
@@ -1971,19 +2040,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('leave_seka_room', ({ roomId, userId }) => {
-    const room = sekaRooms.get(roomId);
-    if (room && room.status === 'WAITING' && room.creator && userId && room.creator.id === userId && isSocketOwner(socket, room, userId)) {
-      if (room.expireTimeout) clearTimeout(room.expireTimeout);
-      room.clearAllTimers();
-      room.status = 'EXPIRED';
-      walletManager.refundEscrow(room.roomId);
-      io.to(roomId).emit('room_expired', { roomId, message: '❌ ጨዋታው በፈጣሪው ተሰርዟል።' });
-      sekaRooms.delete(roomId);
-      io.emit('rooms_updated');
-      broadcastWallet(userId);
-      const pInfo = socketPlayerMap.get(socket.id);
-      if (pInfo && pInfo.roomId === roomId) pInfo.roomId = null;
-    }
+    handleLeaveWaitingRoom(sekaRooms, 'SEKA', roomId, userId);
   });
 
   // ==========================================
@@ -2032,6 +2089,7 @@ io.on('connection', (socket) => {
         return socket.emit('error_msg', '⏳ ቀድሞ የፈጠሩት ጨዋታ አለ! ጊዜው እስኪያልቅ (Expire እስኪያደርግ) ድረስ ሌላ ጨዋታ መፍጠር አይችሉም።');
       }
 
+      removeUserAsJoinerFromWaitingRooms(userId);
       const roomId = generateUniqueRoomId('dama', damaRooms);
       const room = new DamaGameRoom(roomId, { id: userId, name, socketId: socket.id }, stake, { mode });
       attachDamaRoomCallbacks(room);
@@ -2069,10 +2127,16 @@ io.on('connection', (socket) => {
   // Join Dama Table
   socket.on('join_dama_room', async ({ roomId, userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
+    if (!userId) return;
     const room = damaRooms.get(roomId);
     if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Dama room expired or not found');
+    const userKey = String(userId);
+    if (_creatingRoomUsers.has(userKey)) {
+      return socket.emit('error_msg', '⏳ ጥያቄዎ እየተሰራ ነው፤ ትንሽ ይጠብቁ...');
+    }
     if (room._joiningLock) return socket.emit('error_msg', '⏳ ጨዋታው እየተጀመረ ነው፤ ትንሽ ይጠብቁ...');
 
+    _creatingRoomUsers.add(userKey);
     room._joiningLock = true;
     try {
       await walletManager.ensureLoaded();
@@ -2126,6 +2190,7 @@ io.on('connection', (socket) => {
       broadcastDamaRoomUpdate(room);
     } finally {
       room._joiningLock = false;
+      _creatingRoomUsers.delete(userKey);
     }
   });
 
@@ -2133,6 +2198,7 @@ io.on('connection', (socket) => {
   socket.on('play_dama_bot', ({ userId, name, damaMode }) => {
     if (rejectIfMaintenance(socket)) return;
     cleanupUserFreeBotGames(userId, socket);
+    removeUserAsJoinerFromWaitingRooms(userId);
     const roomId = `dama_bot_${Math.floor(1000 + Math.random() * 9000)}`;
     const mode = damaMode === 'tankegna' ? 'tankegna' : 'egregna';
     const room = new DamaGameRoom(roomId, { id: userId, name, socketId: socket.id }, 0, { mode });
@@ -2189,19 +2255,7 @@ io.on('connection', (socket) => {
 
   // Leave Dama Waiting Room
   socket.on('leave_dama_room', ({ roomId, userId }) => {
-    const room = damaRooms.get(roomId);
-    if (room && room.status === 'WAITING' && room.creator && userId && room.creator.id === userId && isSocketOwner(socket, room, userId)) {
-      if (room.expireTimeout) clearTimeout(room.expireTimeout);
-      room.clearAllTimers();
-      room.status = 'EXPIRED';
-      walletManager.refundEscrow(room.roomId);
-      io.to(roomId).emit('room_expired', { roomId, message: '❌ ጨዋታው በፈጣሪው ተሰርዟል።' });
-      damaRooms.delete(roomId);
-      io.emit('rooms_updated');
-      broadcastWallet(userId);
-      const pInfo = socketPlayerMap.get(socket.id);
-      if (pInfo && pInfo.roomId === roomId) pInfo.roomId = null;
-    }
+    handleLeaveWaitingRoom(damaRooms, 'DAMA', roomId, userId);
   });
 
   // End a Free Bot Practice Game immediately when player leaves it
@@ -2357,6 +2411,18 @@ io.on('connection', (socket) => {
     }, 5000);
   }
 
+  function scheduleWaitingJoinerDisconnectCleanup(room, gameType, userId) {
+    if (!room || room.status !== 'WAITING' || !userId) return;
+    setTimeout(() => {
+      if (room.status !== 'WAITING') return;
+      if (!findLiveSocketForUser(userId)) {
+        if (removeJoinerFromWaitingRoom(room, gameType, userId)) {
+          io.emit('rooms_updated');
+        }
+      }
+    }, 5000);
+  }
+
   socket.on('disconnect', () => {
     const playerInfo = socketPlayerMap.get(socket.id);
     socketPlayerMap.delete(socket.id);
@@ -2367,8 +2433,12 @@ io.on('connection', (socket) => {
         if (sRoom.status === 'PLAYING' && !isStaleDisconnectForRoom(sRoom, playerInfo.userId, socket.id)) {
           sRoom.playerLeaveTemp(playerInfo.userId, sRoom.onLeaveTimeoutCallback);
           broadcastSekaRoomUpdate(sRoom);
-        } else if (sRoom.status === 'WAITING' && sRoom.creator && sRoom.creator.id === playerInfo.userId) {
-          scheduleWaitingRoomDisconnectCleanup(sRoom, sekaRooms, playerInfo.userId);
+        } else if (sRoom.status === 'WAITING') {
+          if (sRoom.creator && sRoom.creator.id === playerInfo.userId) {
+            scheduleWaitingRoomDisconnectCleanup(sRoom, sekaRooms, playerInfo.userId);
+          } else if (sRoom.players && sRoom.players.some(p => p && p.id === playerInfo.userId)) {
+            scheduleWaitingJoinerDisconnectCleanup(sRoom, 'SEKA', playerInfo.userId);
+          }
         }
       }
 
@@ -2377,8 +2447,12 @@ io.on('connection', (socket) => {
         if (dRoom.status === 'PLAYING' && !isStaleDisconnectForRoom(dRoom, playerInfo.userId, socket.id)) {
           dRoom.playerLeaveTemp(playerInfo.userId, dRoom.onLeaveTimeoutCallback);
           broadcastDamaRoomUpdate(dRoom);
-        } else if (dRoom.status === 'WAITING' && dRoom.creator && dRoom.creator.id === playerInfo.userId) {
-          scheduleWaitingRoomDisconnectCleanup(dRoom, damaRooms, playerInfo.userId);
+        } else if (dRoom.status === 'WAITING') {
+          if (dRoom.creator && dRoom.creator.id === playerInfo.userId) {
+            scheduleWaitingRoomDisconnectCleanup(dRoom, damaRooms, playerInfo.userId);
+          } else if (dRoom.players && dRoom.players.some(p => p && p.id === playerInfo.userId)) {
+            scheduleWaitingJoinerDisconnectCleanup(dRoom, 'DAMA', playerInfo.userId);
+          }
         }
       }
 
@@ -2411,8 +2485,12 @@ io.on('connection', (socket) => {
             io.emit('rooms_updated');
             broadcastOnlinePlayers();
           }, 60 * 1000);
-        } else if (cRoom.status === 'WAITING' && cRoom.creator && cRoom.creator.id === playerInfo.userId) {
-          scheduleWaitingRoomDisconnectCleanup(cRoom, rooms, playerInfo.userId);
+        } else if (cRoom.status === 'WAITING') {
+          if (cRoom.creator && cRoom.creator.id === playerInfo.userId) {
+            scheduleWaitingRoomDisconnectCleanup(cRoom, rooms, playerInfo.userId);
+          } else if (cRoom.players && cRoom.players.some(p => p && p.id === playerInfo.userId)) {
+            scheduleWaitingJoinerDisconnectCleanup(cRoom, 'CONQUER', playerInfo.userId);
+          }
         }
       }
     }
