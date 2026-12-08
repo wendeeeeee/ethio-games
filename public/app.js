@@ -6906,9 +6906,10 @@ let isTouchDragging = false;
 function bindCardInteractions(hand) {
   const activeContainer = isGroupViewActive ? meldGroupsContainer : playerCardsContainer;
   const cardElements = activeContainer.querySelectorAll('.card');
+  const canUseHtmlDrag = typeof window !== 'undefined' && (!window.matchMedia || window.matchMedia('(hover: hover) and (pointer: fine)').matches);
 
   cardElements.forEach(cardEl => {
-    cardEl.draggable = true;
+    cardEl.draggable = canUseHtmlDrag;
 
     // --- Click / Tap Handler (Selection & Instant Tap-to-Place) ---
     cardEl.addEventListener('click', (e) => {
@@ -7012,8 +7013,8 @@ function bindCardInteractions(hand) {
       const dx = touch.clientX - touchStartX;
       const dy = touch.clientY - touchStartY;
 
-      // Start drag only if finger moved more than 16px (prevents accidental drag when tapping to select/deselect)
-      if (Math.hypot(dx, dy) > 16) {
+      // Start drag only if finger moved more than 24px (prevents accidental drag/jitter when tapping to select/deselect)
+      if (Math.hypot(dx, dy) > 24) {
         isTouchDragging = true;
         if (e.cancelable) e.preventDefault(); // Stop screen scrolling while repositioning card
         cardEl.classList.add('dragging');
@@ -7397,9 +7398,13 @@ function createMiniCardHTML(card) {
   `;
 }
 
-// Window resize listener to dynamically recalculate card fan geometry across devices
+// Window resize listener to dynamically recalculate card fan geometry when viewport width meaningfully changes
 let resizeTimer = null;
+let _lastFanViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
 window.addEventListener('resize', () => {
+  const curW = window.innerWidth;
+  if (Math.abs(curW - _lastFanViewportWidth) < 24) return;
+  _lastFanViewportWidth = curW;
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (currentGameState && currentGameState.myHand && currentGameState.status === 'PLAYING' && !isDealingInProgress) {

@@ -641,15 +641,15 @@ body.in-game .app-header .wallet-badge {
   letter-spacing: 0.3px;
 }
 
-.toggle-switch input:checked + .toggle-slider {
+.toggle-switch input:checked+.toggle-slider {
   background: #059669;
 }
 
-.toggle-switch input:checked + .toggle-slider::before {
+.toggle-switch input:checked+.toggle-slider::before {
   transform: translateX(28px);
 }
 
-.toggle-switch input:checked + .toggle-slider::after {
+.toggle-switch input:checked+.toggle-slider::after {
   content: 'ON';
   left: 8px;
   right: auto;
@@ -1699,6 +1699,10 @@ select:focus {
   transform: translateX(var(--offset, 0px)) rotate(var(--angle, 0deg)) !important;
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease !important;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 .fan .card.red {
@@ -1715,11 +1719,12 @@ select:focus {
   display: block !important;
 }
 
-.fan .card:hover {
-  transform: translateX(var(--offset, 0px)) translateY(-20px) rotate(var(--angle, 0deg)) !important;
-  box-shadow: 0 12px 22px rgba(0, 0, 0, 0.75) !important;
-  filter: brightness(1.08);
-  z-index: 999 !important;
+@media (hover: hover) and (pointer: fine) {
+  .fan .card:hover:not(.selected):not(.dragging) {
+    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.7), 0 0 12px rgba(245, 176, 65, 0.55) !important;
+    border-color: rgba(245, 176, 65, 0.85) !important;
+    filter: brightness(1.06);
+  }
 }
 
 .fan .card.selected {
@@ -4459,8 +4464,15 @@ body.in-game .user-profile-badge {
 }
 
 @keyframes pulseDamaAlert {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.03); }
+
+  0%,
+  100% {
+    transform: scale(1);
+  }
+
+  50% {
+    transform: scale(1.03);
+  }
 }
 
 .dama-board-grid {
@@ -4474,20 +4486,16 @@ body.in-game .user-profile-badge {
   /* Wooden tawela slab outer frame + black permanent marker border */
   padding: 12px;
   background:
-    repeating-linear-gradient(
-      92deg,
+    repeating-linear-gradient(92deg,
       rgba(120, 72, 24, 0.06) 0px,
       rgba(120, 72, 24, 0.06) 3px,
       transparent 3px,
-      transparent 11px
-    ),
-    repeating-linear-gradient(
-      180deg,
+      transparent 11px),
+    repeating-linear-gradient(180deg,
       rgba(92, 51, 16, 0.07) 0px,
       rgba(92, 51, 16, 0.07) 2px,
       transparent 2px,
-      transparent 18px
-    ),
+      transparent 18px),
     linear-gradient(135deg, #d9b07e 0%, #c69458 48%, #b37d41 100%);
   border: 3px solid #6b4218;
   border-radius: 8px;
@@ -4529,13 +4537,11 @@ body.in-game .user-profile-badge {
 .dama-square.dark {
   /* Filled black permanent marker square on wood */
   background:
-    repeating-linear-gradient(
-      -28deg,
+    repeating-linear-gradient(-28deg,
       rgba(255, 255, 255, 0.03) 0px,
       rgba(255, 255, 255, 0.03) 2px,
       rgba(0, 0, 0, 0.14) 2px,
-      rgba(0, 0, 0, 0.14) 5px
-    ),
+      rgba(0, 0, 0, 0.14) 5px),
     #18181b;
   cursor: pointer;
 }
