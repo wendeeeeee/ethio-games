@@ -5451,10 +5451,21 @@ function arrangeSekaHandOptimal(hand, preferJokerDiscard = false) {
   };
 }
 
-// Single "✨ ደርድር" button: finds and applies the ONE single best arrangement (no options/cycling)
+function clearCardSelection() {
+  selectedCardsSet.clear();
+  selectedCardId = null;
+  document.querySelectorAll('#playerCardsContainer .card.selected, #meldGroupsContainer .card.selected').forEach(el => {
+    el.classList.remove('selected');
+  });
+  updateTakeGroundButton();
+  updateGroundMeldBar();
+}
+
+// Single "✨ ደርድር" button: finds and applies the ONE single best arrangement and resets card selection
 smartSortBtn.addEventListener('click', () => {
   if (!currentGameState || !currentGameState.myHand || currentGameState.myHand.length === 0) return;
   playCardSound();
+  clearCardSelection();
 
   // If Seka game: sort by suited sequences placing Jokers in exact spots (ኳትሪስ ➔ ትሪስ 1 ➔ ትሪስ 2)
   if (currentGameState.gameType === 'SEKA') {
@@ -6753,6 +6764,15 @@ function renderPlayerHand(hand) {
     return;
   }
 
+  // Prune any stale IDs that are no longer in the player's hand
+  const handIdSet = new Set(hand.map(c => String(c.id)));
+  for (const selId of Array.from(selectedCardsSet)) {
+    if (!handIdSet.has(String(selId))) selectedCardsSet.delete(selId);
+  }
+  if (selectedCardId && !handIdSet.has(String(selectedCardId))) {
+    selectedCardId = selectedCardsSet.size > 0 ? Array.from(selectedCardsSet)[selectedCardsSet.size - 1] : null;
+  }
+
   // When a card arrives, keep player's manual arrangement and preserve their order
   if (currentGameState) currentGameState.myHand = hand;
 
@@ -6892,9 +6912,9 @@ function bindCardInteractions(hand) {
 
     // --- Click / Tap Handler (Selection & Instant Tap-to-Place) ---
     cardEl.addEventListener('click', (e) => {
-      if (Date.now() - dragJustEndedTime < 220) return;
+      if (Date.now() - dragJustEndedTime < 380) return;
 
-      const cId = cardEl.getAttribute('data-id');
+      const cId = String(cardEl.getAttribute('data-id'));
 
       // Multi-select in Conquer (for selecting Tris/Quatris to ወረድ) or when Ground Meld Bar is open
       const isConquerMode = currentGameState && currentGameState.gameType !== 'SEKA';
@@ -7042,11 +7062,25 @@ function bindCardInteractions(hand) {
 
     cardEl.addEventListener('touchcancel', () => {
       cardEl.classList.remove('dragging');
+      if (isTouchDragging) dragJustEndedTime = Date.now();
       if (currentTouchOverEl) currentTouchOverEl.classList.remove('drag-over');
       touchDraggedId = null;
       currentTouchOverEl = null;
       isTouchDragging = false;
     });
+  });
+}
+
+// Tapping empty felt on the game table clears all selected cards cleanly
+if (typeof gameView !== 'undefined' && gameView) {
+  gameView.addEventListener('click', (e) => {
+    if (Date.now() - dragJustEndedTime < 380) return;
+    if (!currentGameState || currentGameState.status !== 'PLAYING' || currentGameState.gameType === 'DAMA') return;
+    if (selectedCardsSet.size === 0 && !selectedCardId) return;
+    if (e.target.closest('.card, button, a, input, .hand-controls, .ground-meld-bar, .table-melds-area, #stockDeckSlot, #groundDiscardSlot, #baseJokerCardContainer, .modal-overlay')) {
+      return;
+    }
+    clearCardSelection();
   });
 }
 
