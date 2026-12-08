@@ -1,11 +1,32 @@
 // server.js
+const fs = require('fs');
+const path = require('path');
+
+// Load local .env file if present (Render/VPS env vars still take precedence)
+try {
+  const envPath = path.join(__dirname, '.env');
+  if (fs.existsSync(envPath)) {
+    for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (key && !process.env[key]) process.env[key] = val;
+    }
+  }
+} catch (e) { }
+
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
-const fs = require('fs');
-const path = require('path');
-const { randomUUID: uuidv4 } = require('crypto');
+const crypto = require('crypto');
+const { randomUUID: uuidv4 } = crypto;
 
 const GameRoom = require('./engine/gameRoom');
 const { executeSmartBotTurn } = require('./engine/conquerBot');
@@ -829,6 +850,374 @@ app.post('/api/user/login', rateLimit(15, 60000), async (req, res) => {
   } catch (err) {
     console.error('[User Login Error]:', err.message);
     res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ==========================================
+// FORGOT PASSWORD VIA TELEGRAM BOT OTP (FREE & NO ADMIN)
+// ==========================================
+const TELEGRAM_BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+let telegramBotUsername = (process.env.TELEGRAM_BOT_USERNAME || 'ethiogamesbott').replace(/^@/, '').trim();
+const TELEGRAM_LINKS_FILE = path.join(__dirname, 'data', 'telegram_links.json');
+
+const _phoneToTelegramChat = new Map();
+const _chatToPhone = new Map();
+const _pendingResetByToken = new Map();
+const _pendingResetByPhone = new Map();
+const _chatPendingToken = new Map();
+const _passwordResetOtps = new Map();
+
+function _loadTelegramLinks() {
+  try {
+    if (fs.existsSync(TELEGRAM_LINKS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TELEGRAM_LINKS_FILE, 'utf8'));
+      const mapObj = (parsed && parsed.phoneToChat) || {};
+      Object.entries(mapObj).forEach(([norm, chatId]) => {
+        if (norm && chatId) {
+          _phoneToTelegramChat.set(String(norm), String(chatId));
+          _chatToPhone.set(String(chatId), String(norm));
+        }
+      });
+    }
+  } catch (e) { }
+}
+function _saveTelegramLinks() {
+  try {
+    const phoneToChat = {};
+    _phoneToTelegramChat.forEach((chatId, norm) => {
+      phoneToChat[norm] = chatId;
+    });
+    fs.writeFileSync(TELEGRAM_LINKS_FILE, JSON.stringify({ phoneToChat }, null, 2), 'utf8');
+  } catch (e) { }
+}
+_loadTelegramLinks();
+
+// Clean expired OTPs & reset challenges every minute
+setInterval(() => {
+  const now = Date.now();
+  _pendingResetByToken.forEach((c, t) => { if (now > c.expiresAt) _pendingResetByToken.delete(t); });
+  _pendingResetByPhone.forEach((c, p) => { if (now > c.expiresAt) _pendingResetByPhone.delete(p); });
+  _passwordResetOtps.forEach((o, p) => { if (now > o.expiresAt) _passwordResetOtps.delete(p); });
+}, 60 * 1000);
+
+async function tgApiCall(method, body = {}) {
+  if (!TELEGRAM_BOT_TOKEN) return null;
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    return await resp.json();
+  } catch (e) {
+    console.error(`[Telegram API ${method}] Error:`, e.message);
+    return null;
+  }
+}
+
+async function sendTelegramOtpMessage(chatId, otp, userName = '') {
+  const greeting = userName ? `ሰላም ${String(userName).replace(/[<>&]/g, '')}!\n\n` : '';
+  const text = `${greeting}🔑 የይለፍ ቃል መቀየሪያ OTP ኮድዎ፦\n\n<b><code>${otp}</code></b>\n\n⏳ ለ <b>5 ደቂቃ</b> ያገለግላል። ወደ ጨዋታው ተመልሰው ኮዱን ያስገቡ።\n⚠️ ይህን ኮድ ለማንም አያጋሩ!`;
+  return await tgApiCall('sendMessage', {
+    chat_id: chatId,
+    text,
+    parse_mode: 'HTML',
+    reply_markup: { remove_keyboard: true }
+  });
+}
+
+async function issuePasswordResetOtp(normPhone, userId, chatId, userName = '') {
+  const otp = String(crypto.randomInt(100000, 1000000));
+  _passwordResetOtps.set(normPhone, {
+    otp,
+    userId,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+    attempts: 0
+  });
+  return await sendTelegramOtpMessage(chatId, otp, userName);
+}
+
+async function handleTelegramUpdate(update) {
+  const msg = update && update.message;
+  if (!msg || !msg.chat || !msg.chat.id) return;
+  const chatId = String(msg.chat.id);
+
+  if (msg.contact) {
+    // Reject forwarded contacts so users can only verify their own Telegram SIM phone
+    if (!msg.contact.user_id || !msg.from || String(msg.contact.user_id) !== String(msg.from.id)) {
+      await tgApiCall('sendMessage', {
+        chat_id: chatId,
+        text: '❌ እባክዎ የራስዎን ስልክ ቁጥር ብቻ «📱 ስልክ ቁጥሬን አረጋግጥ» ቁልፍን ተጭነው ይላኩ!'
+      });
+      return;
+    }
+
+    const norm = walletManager._normPhone(msg.contact.phone_number || '');
+    if (!norm) {
+      await tgApiCall('sendMessage', {
+        chat_id: chatId,
+        text: '⚠️ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር አልተገኘም (09... ወይም 07...)።'
+      });
+      return;
+    }
+
+    _phoneToTelegramChat.set(norm, chatId);
+    _chatToPhone.set(chatId, norm);
+    _saveTelegramLinks();
+
+    const pendingTok = _chatPendingToken.get(chatId);
+    const challenge = pendingTok ? _pendingResetByToken.get(pendingTok) : _pendingResetByPhone.get(norm);
+    if (challenge && challenge.normPhone !== norm) {
+      challenge.status = 'PHONE_MISMATCH';
+      await tgApiCall('sendMessage', {
+        chat_id: chatId,
+        text: '⚠️ በ Telegram ያጋሩት ስልክ ቁጥር በገጹ ላይ ካስገቡት ስልክ ቁጥር ጋር አይመሳሰልም! እባክዎ በትክክለኛው ስልክ ቁጥር ይሞክሩ።',
+        reply_markup: { remove_keyboard: true }
+      });
+      return;
+    }
+
+    const user = await walletManager.findUserByPhoneAsync(`0${norm}`);
+    if (!user) {
+      await tgApiCall('sendMessage', {
+        chat_id: chatId,
+        text: `⚠️ በዚህ ስልክ ቁጥር (0${norm}) የተመዘገበ አካውንት አልተገኘም። እባክዎ መጀመሪያ በጨዋታው ላይ ይመዝገቡ።`,
+        reply_markup: { remove_keyboard: true }
+      });
+      return;
+    }
+
+    await issuePasswordResetOtp(norm, user.id, chatId, user.name);
+    if (challenge) {
+      challenge.status = 'OTP_SENT';
+      _pendingResetByToken.delete(challenge.token);
+      _pendingResetByPhone.delete(norm);
+    }
+    _chatPendingToken.delete(chatId);
+    return;
+  }
+
+  const text = (msg.text || '').trim();
+  if (text.startsWith('/start')) {
+    const arg = text.split(/\s+/)[1] || '';
+    if (arg.startsWith('fp_')) {
+      const challenge = _pendingResetByToken.get(arg);
+      if (!challenge || Date.now() > challenge.expiresAt) {
+        await tgApiCall('sendMessage', {
+          chat_id: chatId,
+          text: '⏳ ይህ የ Password Reset ሊንክ ጊዜው አልፏል። እባክዎ ወደ ጨዋታው ተመልሰው «Forgot Password» እንደገና ይጫኑ።',
+          reply_markup: { remove_keyboard: true }
+        });
+        return;
+      }
+      _chatPendingToken.set(chatId, arg);
+
+      if (_chatToPhone.get(chatId) === challenge.normPhone) {
+        await issuePasswordResetOtp(challenge.normPhone, challenge.userId, chatId, challenge.userName);
+        challenge.status = 'OTP_SENT';
+        _pendingResetByToken.delete(arg);
+        _pendingResetByPhone.delete(challenge.normPhone);
+        _chatPendingToken.delete(chatId);
+        return;
+      }
+    }
+
+    await tgApiCall('sendMessage', {
+      chat_id: chatId,
+      text: '🔐 የይለፍ ቃልዎን (Password) ለመቀየር ስልክ ቁጥርዎ የራስዎ መሆኑን ለማረጋገጥ ከታች ያለውን «📱 ስልክ ቁጥሬን አረጋግጥ (Share Phone)» ቁልፍ ይጫኑ፦',
+      reply_markup: {
+        keyboard: [[{ text: '📱 ስልክ ቁጥሬን አረጋግጥ (Share Phone)', request_contact: true }]],
+        resize_keyboard: true,
+        one_time_keyboard: true
+      }
+    });
+  }
+}
+
+function startTelegramBotPolling() {
+  if (!TELEGRAM_BOT_TOKEN) return;
+  let offset = 0;
+  let stopped = false;
+
+  (async () => {
+    const me = await tgApiCall('getMe');
+    if (me && me.ok && me.result && me.result.username) {
+      telegramBotUsername = me.result.username;
+      console.log(`[TelegramOTP] Connected as @${telegramBotUsername}`);
+    } else {
+      console.warn('[TelegramOTP] Could not verify bot token via getMe');
+    }
+
+    while (!stopped) {
+      try {
+        const res = await tgApiCall('getUpdates', {
+          offset,
+          timeout: 25,
+          allowed_updates: ['message']
+        });
+        if (res && res.ok && Array.isArray(res.result)) {
+          for (const upd of res.result) {
+            offset = Math.max(offset, upd.update_id + 1);
+            await handleTelegramUpdate(upd);
+          }
+        } else if (res && res.error_code === 409) {
+          console.warn('[TelegramOTP] Polling paused (webhook or another poller active; /api/telegram/webhook still handles updates).');
+          stopped = true;
+        } else {
+          await new Promise(r => setTimeout(r, 3000));
+        }
+      } catch (e) {
+        await new Promise(r => setTimeout(r, 4000));
+      }
+    }
+  })();
+}
+
+app.post('/api/telegram/webhook', async (req, res) => {
+  try {
+    await handleTelegramUpdate(req.body);
+  } catch (e) { }
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/forgot-password/config', (req, res) => {
+  res.json({
+    enabled: !!TELEGRAM_BOT_TOKEN,
+    botUsername: telegramBotUsername
+  });
+});
+
+app.post('/api/auth/forgot-password/start', rateLimit(8, 60000), async (req, res) => {
+  const cleanPhone = ((req.body && req.body.phone) || '').trim();
+  const norm = walletManager._normPhone(cleanPhone);
+  if (!norm) {
+    return res.status(400).json({ success: false, message: 'እባክዎ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር ያስገቡ (ምሳሌ፡ 0912345678)' });
+  }
+  if (!TELEGRAM_BOT_TOKEN) {
+    return res.status(503).json({
+      success: false,
+      botConfigured: false,
+      botUsername: telegramBotUsername,
+      message: '⚠️ የ Telegram OTP አገልግሎት ገና አልተገጠመም (TELEGRAM_BOT_TOKEN አልተሞላም)። እባክዎ አስተዳዳሪውን @' + telegramBotUsername + ' ላይ ያነጋግሩ።'
+    });
+  }
+
+  try {
+    const user = await walletManager.findUserByPhoneAsync(cleanPhone);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'በዚህ ስልክ ቁጥር የተመዘገበ አካውንት የለም!'
+      });
+    }
+
+    const existingChatId = _phoneToTelegramChat.get(norm);
+    if (existingChatId) {
+      const sendRes = await issuePasswordResetOtp(norm, user.id, existingChatId, user.name);
+      if (sendRes && sendRes.ok) {
+        return res.json({
+          success: true,
+          otpSent: true,
+          botUsername: telegramBotUsername,
+          message: `✅ ባለ 6-አሃዝ OTP ኮድ ወደ Telegram (@${telegramBotUsername}) ተልኳል! ኮዱን ከታች ያስገቡ።`
+        });
+      }
+      _phoneToTelegramChat.delete(norm);
+      _chatToPhone.delete(existingChatId);
+      _saveTelegramLinks();
+    }
+
+    const token = 'fp_' + crypto.randomBytes(8).toString('hex');
+    const challenge = {
+      token,
+      normPhone: norm,
+      userId: user.id,
+      userName: user.name || '',
+      status: 'PENDING',
+      expiresAt: Date.now() + 10 * 60 * 1000
+    };
+    _pendingResetByToken.set(token, challenge);
+    _pendingResetByPhone.set(norm, challenge);
+
+    return res.json({
+      success: true,
+      otpSent: false,
+      needsTelegramContact: true,
+      token,
+      botUsername: telegramBotUsername,
+      botUrl: `https://t.me/${telegramBotUsername}?start=${token}`,
+      message: '🤖 Telegram Bot ክፍተው «📱 ስልክ ቁጥሬን አረጋግጥ» ሲነኩ ባለ 6-አሃዝ OTP ኮድ ወዲያውኑ ይላክልዎታል።'
+    });
+  } catch (err) {
+    console.error('[ForgotPassword Start] Error:', err.message);
+    return res.status(500).json({ success: false, message: 'ስህተት ተከስቷል፤ እባክዎ እንደገና ይሞክሩ።' });
+  }
+});
+
+app.get('/api/auth/forgot-password/status', (req, res) => {
+  const token = String((req.query && req.query.token) || '').trim();
+  const phone = String((req.query && req.query.phone) || '').trim();
+  const norm = walletManager._normPhone(phone);
+
+  if (norm && _passwordResetOtps.has(norm)) {
+    const otpEntry = _passwordResetOtps.get(norm);
+    if (Date.now() <= otpEntry.expiresAt) {
+      return res.json({ success: true, status: 'OTP_SENT' });
+    }
+  }
+  const challenge = token ? _pendingResetByToken.get(token) : null;
+  if (!challenge) {
+    return res.json({ success: true, status: 'EXPIRED' });
+  }
+  if (Date.now() > challenge.expiresAt) {
+    _pendingResetByToken.delete(token);
+    return res.json({ success: true, status: 'EXPIRED' });
+  }
+  return res.json({ success: true, status: challenge.status });
+});
+
+app.post('/api/auth/forgot-password/verify', rateLimit(8, 60000), async (req, res) => {
+  const { phone, otp, newPassword } = req.body || {};
+  const cleanPhone = (phone || '').trim();
+  const norm = walletManager._normPhone(cleanPhone);
+  if (!norm) {
+    return res.status(400).json({ success: false, message: 'እባክዎ ትክክለኛ ስልክ ቁጥር ያስገቡ' });
+  }
+  const entry = _passwordResetOtps.get(norm);
+  if (!entry) {
+    return res.status(400).json({ success: false, message: '⚠️ ንቁ OTP ኮድ አልተገኘም፤ እባክዎ መጀመሪያ OTP ኮድ ይጠይቁ!' });
+  }
+  if (Date.now() > entry.expiresAt) {
+    _passwordResetOtps.delete(norm);
+    return res.status(400).json({ success: false, message: '⏳ የ OTP ኮዱ ጊዜ (5 ደቂቃ) አልፏል፤ እባክዎ አዲስ ኮድ ይጠይቁ!' });
+  }
+
+  entry.attempts += 1;
+  const cleanOtp = String(otp || '').trim();
+  if (!cleanOtp || cleanOtp !== entry.otp) {
+    if (entry.attempts >= 5) {
+      _passwordResetOtps.delete(norm);
+      return res.status(400).json({ success: false, message: '❌ ብዙ ጊዜ የተሳሳተ OTP ገብቷል! እባክዎ አዲስ OTP ኮድ ይጠይቁ።' });
+    }
+    return res.status(400).json({ success: false, message: '❌ ያስገቡት OTP ኮድ ትክክል አይደለም! እባክዎ Telegram ላይ የመጣውን 6-አሃዝ ኮድ ያስገቡ።' });
+  }
+
+  const cleanPass = String(newPassword || '').trim();
+  if (cleanPass.length < 4) {
+    return res.status(400).json({ success: false, message: 'አዲሱ የይለፍ ቃል ቢያንስ 4 ፊደል ወይም ቁጥር መሆን አለበት' });
+  }
+
+  try {
+    await walletManager.resetUserPassword(entry.userId, cleanPass);
+    _passwordResetOtps.delete(norm);
+    _pendingResetByPhone.delete(norm);
+    return res.json({
+      success: true,
+      message: '✅ የይለፍ ቃልዎ በተሳካ ሁኔታ ተቀይሯል! አሁን በአዲሱ የይለፍ ቃል ይግቡ።'
+    });
+  } catch (err) {
+    console.error('[ForgotPassword Verify] Error:', err.message);
+    return res.status(400).json({ success: false, message: err.message || 'የይለፍ ቃል መቀየር አልተሳካም' });
   }
 });
 
@@ -2840,6 +3229,7 @@ if (!process.env.VERCEL) {
       await withdrawManager.refreshFromSupabase(true);
       await walletManager.recoverOrphanedGameEscrows(withdrawManager.getPendingWithdrawals());
     } catch (e) { }
+    startTelegramBotPolling();
   });
 }
 

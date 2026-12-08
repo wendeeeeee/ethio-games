@@ -763,9 +763,57 @@ const regErrorMsg = document.getElementById('regErrorMsg');
 const submitRegBtn = document.getElementById('submitRegBtn');
 const switchToLoginLink = document.getElementById('switchToLoginLink');
 
+const forgotPasswordLink = document.getElementById('forgotPasswordLink');
+const forgotPasswordForm = document.getElementById('forgotPasswordForm');
+const forgotPhoneInput = document.getElementById('forgotPhoneInput');
+const sendForgotOtpBtn = document.getElementById('sendForgotOtpBtn');
+const forgotTelegramLinkWrap = document.getElementById('forgotTelegramLinkWrap');
+const openTelegramBotLink = document.getElementById('openTelegramBotLink');
+const forgotStepVerify = document.getElementById('forgotStepVerify');
+const forgotOtpInput = document.getElementById('forgotOtpInput');
+const forgotNewPassInput = document.getElementById('forgotNewPassInput');
+const forgotConfirmPassInput = document.getElementById('forgotConfirmPassInput');
+const submitForgotResetBtn = document.getElementById('submitForgotResetBtn');
+const forgotStatusMsg = document.getElementById('forgotStatusMsg');
+const forgotErrorMsg = document.getElementById('forgotErrorMsg');
+const backToLoginFromForgotLink = document.getElementById('backToLoginFromForgotLink');
+let _forgotPollTimer = null;
+
+function stopForgotOtpPolling() {
+  if (_forgotPollTimer) {
+    clearInterval(_forgotPollTimer);
+    _forgotPollTimer = null;
+  }
+}
+
 function setAuthMode(mode) {
+  stopForgotOtpPolling();
   if (loginErrorMsg) loginErrorMsg.style.display = 'none';
   if (regErrorMsg) regErrorMsg.style.display = 'none';
+  if (forgotErrorMsg) forgotErrorMsg.style.display = 'none';
+  if (forgotStatusMsg) forgotStatusMsg.style.display = 'none';
+
+  const authTabs = document.querySelector('#registerModal .auth-tabs');
+  if (mode === 'forgot') {
+    if (authTabs) authTabs.style.display = 'none';
+    if (loginForm) loginForm.style.display = 'none';
+    if (registerForm) registerForm.style.display = 'none';
+    if (forgotPasswordForm) forgotPasswordForm.style.display = 'flex';
+    if (forgotTelegramLinkWrap) forgotTelegramLinkWrap.style.display = 'none';
+    if (forgotStepVerify) forgotStepVerify.style.display = 'none';
+    if (forgotOtpInput) forgotOtpInput.value = '';
+    if (forgotNewPassInput) forgotNewPassInput.value = '';
+    if (forgotConfirmPassInput) forgotConfirmPassInput.value = '';
+    if (forgotPhoneInput) {
+      const prefill = (loginPhoneInput && loginPhoneInput.value.trim()) || userPhone || '';
+      if (prefill) forgotPhoneInput.value = prefill;
+      setTimeout(() => forgotPhoneInput.focus(), 100);
+    }
+    return;
+  }
+
+  if (authTabs) authTabs.style.display = 'flex';
+  if (forgotPasswordForm) forgotPasswordForm.style.display = 'none';
 
   if (mode === 'login') {
     if (tabBtnLogin) {
@@ -817,6 +865,7 @@ function openRegistrationModal() {
 }
 
 function closeRegistrationModal() {
+  stopForgotOtpPolling();
   if (!registerModal) return;
   registerModal.style.display = 'none';
 }
@@ -854,6 +903,159 @@ if (switchToLoginLink) {
   switchToLoginLink.addEventListener('click', (e) => {
     e.preventDefault();
     setAuthMode('login');
+  });
+}
+if (forgotPasswordLink) {
+  forgotPasswordLink.addEventListener('click', (e) => {
+    e.preventDefault();
+    setAuthMode('forgot');
+  });
+}
+if (backToLoginFromForgotLink) {
+  backToLoginFromForgotLink.addEventListener('click', (e) => {
+    e.preventDefault();
+    setAuthMode('login');
+  });
+}
+
+function showForgotError(msg) {
+  if (forgotStatusMsg) forgotStatusMsg.style.display = 'none';
+  if (forgotErrorMsg) {
+    forgotErrorMsg.textContent = msg;
+    forgotErrorMsg.style.display = 'block';
+  }
+}
+
+function showForgotStatus(msg) {
+  if (forgotErrorMsg) forgotErrorMsg.style.display = 'none';
+  if (forgotStatusMsg) {
+    forgotStatusMsg.textContent = msg;
+    forgotStatusMsg.style.display = 'block';
+  }
+}
+
+if (sendForgotOtpBtn) {
+  sendForgotOtpBtn.addEventListener('click', async () => {
+    stopForgotOtpPolling();
+    const rawPhone = (forgotPhoneInput ? forgotPhoneInput.value : '').trim();
+    const cleanPhone = normalizeEthPhone(rawPhone);
+    if (!/^0(9|7)\d{8}$/.test(cleanPhone)) {
+      return showForgotError('እባክዎ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር ያስገቡ (ምሳሌ፡ 0912345678)');
+    }
+    if (forgotPhoneInput) forgotPhoneInput.value = cleanPhone;
+
+    sendForgotOtpBtn.disabled = true;
+    sendForgotOtpBtn.textContent = '⏳ በመላክ ላይ...';
+    if (forgotErrorMsg) forgotErrorMsg.style.display = 'none';
+    if (forgotStatusMsg) forgotStatusMsg.style.display = 'none';
+
+    try {
+      const res = await fetch('/api/auth/forgot-password/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: cleanPhone })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        return showForgotError((data && data.message) || 'OTP መላክ አልተሳካም');
+      }
+
+      if (forgotStepVerify) forgotStepVerify.style.display = 'flex';
+      if (data.otpSent) {
+        if (forgotTelegramLinkWrap) forgotTelegramLinkWrap.style.display = 'none';
+        showForgotStatus(data.message || '✅ OTP ኮድ ወደ Telegram ተልኳል! ኮዱን ከታች ያስገቡ።');
+        setTimeout(() => { if (forgotOtpInput) forgotOtpInput.focus(); }, 100);
+      } else if (data.needsTelegramContact && data.botUrl) {
+        if (openTelegramBotLink) openTelegramBotLink.href = data.botUrl;
+        if (forgotTelegramLinkWrap) forgotTelegramLinkWrap.style.display = 'block';
+        showForgotStatus(data.message || '🤖 Telegram Bot ክፍተው «Share Phone» ሲጫኑ OTP ወዲያውኑ ይመጣልዎታል።');
+
+        const tok = data.token;
+        _forgotPollTimer = setInterval(async () => {
+          try {
+            const stRes = await fetch(`/api/auth/forgot-password/status?token=${encodeURIComponent(tok)}&phone=${encodeURIComponent(cleanPhone)}`);
+            const stData = await stRes.json();
+            if (stData && stData.status === 'OTP_SENT') {
+              stopForgotOtpPolling();
+              if (forgotTelegramLinkWrap) forgotTelegramLinkWrap.style.display = 'none';
+              showForgotStatus('✅ ስልክ ቁጥርዎ ተረጋግጦ OTP ኮድ በ Telegram ተልኳል! ኮዱን ከታች ያስገቡ።');
+              if (forgotOtpInput) forgotOtpInput.focus();
+            } else if (stData && stData.status === 'PHONE_MISMATCH') {
+              stopForgotOtpPolling();
+              showForgotError('⚠️ በ Telegram ያጋሩት ስልክ ቁጥር ካስገቡት ጋር አይመሳሰልም! እባክዎ በትክክለኛው ስልክ ይሞክሩ።');
+            } else if (stData && stData.status === 'EXPIRED') {
+              stopForgotOtpPolling();
+            }
+          } catch (e) { }
+        }, 2000);
+      }
+    } catch (e) {
+      showForgotError('የኔትወርክ ስህተት ተከስቷል፤ እባክዎ እንደገና ይሞክሩ');
+    } finally {
+      sendForgotOtpBtn.disabled = false;
+      sendForgotOtpBtn.textContent = '📲 OTP ኮድ በ Telegram ላክ';
+    }
+  });
+}
+
+if (forgotPasswordForm) {
+  forgotPasswordForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (forgotStepVerify && forgotStepVerify.style.display === 'none') {
+      if (sendForgotOtpBtn) sendForgotOtpBtn.click();
+      return;
+    }
+    const cleanPhone = normalizeEthPhone((forgotPhoneInput ? forgotPhoneInput.value : '').trim());
+    const otp = (forgotOtpInput ? forgotOtpInput.value : '').trim();
+    const newPass = (forgotNewPassInput ? forgotNewPassInput.value : '').trim();
+    const confirmPass = (forgotConfirmPassInput ? forgotConfirmPassInput.value : '').trim();
+
+    if (!/^0(9|7)\d{8}$/.test(cleanPhone)) {
+      return showForgotError('እባክዎ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር ያስገቡ');
+    }
+    if (!/^\d{6}$/.test(otp)) {
+      return showForgotError('እባክዎ Telegram ላይ የመጣውን ባለ 6-አሃዝ OTP ኮድ ያስገቡ');
+    }
+    if (newPass.length < 4) {
+      return showForgotError('አዲሱ የይለፍ ቃል ቢያንስ 4 ፊደል ወይም ቁጥር መሆን አለበት');
+    }
+    if (newPass !== confirmPass) {
+      return showForgotError('አዲሱ የይለፍ ቃል እና ማረጋገጫው አይመሳሰሉም!');
+    }
+
+    if (submitForgotResetBtn) {
+      submitForgotResetBtn.disabled = true;
+      submitForgotResetBtn.textContent = '⏳ በመቀየር ላይ...';
+    }
+
+    try {
+      const res = await fetch('/api/auth/forgot-password/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: cleanPhone, otp, newPassword: newPass })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        return showForgotError((data && data.message) || 'የይለፍ ቃል መቀየር አልተሳካም');
+      }
+
+      stopForgotOtpPolling();
+      setAuthMode('login');
+      if (loginPhoneInput) loginPhoneInput.value = cleanPhone;
+      if (loginPassInput) {
+        loginPassInput.value = '';
+        setTimeout(() => loginPassInput.focus(), 120);
+      }
+      playWinSound();
+      showSortToast('✅ የይለፍ ቃልዎ ተቀይሯል! አሁን በአዲሱ የይለፍ ቃል ይግቡ።');
+    } catch (err) {
+      showForgotError('የኔትወርክ ስህተት ተከስቷል');
+    } finally {
+      if (submitForgotResetBtn) {
+        submitForgotResetBtn.disabled = false;
+        submitForgotResetBtn.textContent = '✅ የይለፍ ቃል ቀይር (Reset Password)';
+      }
+    }
   });
 }
 

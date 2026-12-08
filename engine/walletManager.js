@@ -313,6 +313,93 @@ class WalletManager {
     return wallet;
   }
 
+  async findUserByPhoneAsync(phone) {
+    const cleanPhone = (phone || '').trim();
+    const norm = this._normPhone(cleanPhone);
+    if (!cleanPhone && !norm) return null;
+
+    let supabaseReachable = false;
+    try {
+      let remote = null;
+      if (norm) {
+        const { data: remoteRows, error } = await supabase
+          .from('users')
+          .select('id, name, phone')
+          .ilike('phone', `%${norm}%`)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        if (!error) supabaseReachable = true;
+        if (remoteRows && remoteRows.length > 0) remote = remoteRows[0];
+      }
+      if (!remote && cleanPhone) {
+        const { data: directRows, error } = await supabase
+          .from('users')
+          .select('id, name, phone')
+          .eq('phone', cleanPhone)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        if (!error) supabaseReachable = true;
+        if (directRows && directRows.length > 0) remote = directRows[0];
+      }
+      if (remote) {
+        return { id: remote.id, name: remote.name || '', phone: remote.phone || cleanPhone };
+      }
+    } catch (e) {
+      console.error('[WalletManager] findUserByPhoneAsync error:', e.message);
+    }
+
+    if (!supabaseReachable) {
+      const localUser = this.usersList.find(u => u.phone === cleanPhone) ||
+        this.usersList.find(u => u.phone && norm && this._normPhone(u.phone) === norm);
+      if (localUser) {
+        return { id: localUser.id, name: localUser.name || '', phone: localUser.phone || cleanPhone };
+      }
+    }
+    return null;
+  }
+
+  async resetUserPassword(userId, newPassword) {
+    if (!userId) throw new Error('ተጫዋቹ አልተገኘም');
+    const cleanPass = String(newPassword || '').trim();
+    if (cleanPass.length < 4) {
+      throw new Error('የይለፍ ቃል ቢያንስ 4 ፊደል ወይም ቁጥር መሆን አለበት');
+    }
+    const passHash = hashPassword(cleanPass);
+
+    const { error } = await supabase
+      .from('users')
+      .update({ password_hash: passHash, updated_at: new Date().toISOString() })
+      .eq('id', userId);
+    if (error && (!error.message || !error.message.includes('password_hash'))) {
+      console.error('[WalletManager] Supabase password reset error:', error.message);
+    }
+
+    const idx = this.usersList.findIndex(u => u.id === userId);
+    if (idx >= 0) {
+      this.usersList[idx].passwordHash = passHash;
+      this._saveUsersToFile();
+    } else {
+      const { data: remote } = await supabase
+        .from('users')
+        .select('id, name, phone, balance, locked, created_at')
+        .eq('id', userId)
+        .maybeSingle();
+      if (remote) {
+        this.usersList.unshift({
+          id: remote.id,
+          name: remote.name || '',
+          phone: remote.phone || '',
+          passwordHash: passHash,
+          balance: Number(remote.balance ?? 0),
+          locked: Number(remote.locked ?? 0),
+          createdAt: remote.created_at || new Date().toISOString()
+        });
+        this._saveUsersToFile();
+      }
+    }
+    return true;
+  }
+
   _isBot(userId) {
     if (!userId || typeof userId !== 'string') return false;
     return userId.startsWith('bot_') || userId.startsWith('seka_bot');
