@@ -1686,28 +1686,71 @@ socket.on('recent_winners_updated', (list) => {
   renderRecentWinners(list);
 });
 
+const LOBBY_STAKE_CHIPS_CONFIG = {
+  seka: { key: 'sekaByStake', inputId: 'sekaStakeInput' },
+  conquer: { key: 'conquerByStake', inputId: 'stakeInput' },
+  dama: { key: 'damaByStake', inputId: 'damaStakeInput' }
+};
+
 function renderOnlinePlayers(data) {
   if (!data) return;
-  const sekaByStake = data.sekaByStake || {};
-  const conquerByStake = data.conquerByStake || {};
-  const damaByStake = data.damaByStake || {};
 
-  document.querySelectorAll('.stake-chip[data-game][data-stake]').forEach(chip => {
-    const game = chip.getAttribute('data-game');
-    const stake = chip.getAttribute('data-stake');
-    const badge = chip.querySelector('.stake-live-badge');
-    if (!badge) return;
+  // Clear previously injected dynamic custom-stake chips before reconciling
+  document.querySelectorAll('.stake-chip[data-dynamic-stake="1"]').forEach(el => el.remove());
 
-    const map = game === 'seka' ? sekaByStake : (game === 'dama' ? damaByStake : conquerByStake);
-    const count = Number(map[stake] || 0);
-    if (count > 0) {
+  for (const [game, cfg] of Object.entries(LOBBY_STAKE_CHIPS_CONFIG)) {
+    const map = data[cfg.key] || {};
+    const staticChips = Array.from(document.querySelectorAll(`.stake-chip[data-game="${game}"][data-stake]`));
+    const staticStakes = new Set();
+
+    for (const chip of staticChips) {
+      const stake = chip.getAttribute('data-stake');
+      staticStakes.add(String(stake));
+      const badge = chip.querySelector('.stake-live-badge');
+      if (!badge) continue;
+
+      const count = Number(map[stake] || 0);
+      if (count > 0) {
+        badge.textContent = `🟢 ${count}`;
+        badge.style.display = 'inline-block';
+      } else {
+        badge.textContent = '';
+        badge.style.display = 'none';
+      }
+    }
+
+    // Dynamically render active non-preset stakes (e.g. 30, 75, 200 ETB) alongside preset chips
+    const container = staticChips[0] ? staticChips[0].parentElement : null;
+    if (!container) continue;
+
+    const customStakes = Object.keys(map)
+      .filter(s => Number(map[s]) > 0 && Number(s) > 0 && !staticStakes.has(String(Number(s))))
+      .sort((a, b) => Number(a) - Number(b));
+
+    for (const stakeKey of customStakes) {
+      const stakeNum = Number(stakeKey);
+      const count = Number(map[stakeKey] || 0);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'stake-chip';
+      btn.setAttribute('data-game', game);
+      btn.setAttribute('data-stake', String(stakeNum));
+      btn.setAttribute('data-dynamic-stake', '1');
+      btn.textContent = `${stakeNum.toLocaleString()} ETB`;
+
+      const badge = document.createElement('span');
+      badge.className = 'stake-live-badge';
       badge.textContent = `🟢 ${count}`;
       badge.style.display = 'inline-block';
-    } else {
-      badge.textContent = '';
-      badge.style.display = 'none';
+      btn.appendChild(badge);
+
+      btn.addEventListener('click', () => {
+        const input = document.getElementById(cfg.inputId);
+        if (input) input.value = stakeNum;
+      });
+      container.appendChild(btn);
     }
-  });
+  }
 }
 
 async function loadOnlinePlayers() {
