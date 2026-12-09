@@ -1,5 +1,401 @@
 [
   {
+    "id": "rev_1796709208696_147",
+    "roomId": "dup_r",
+    "amount": 1,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 1 ETB (pot: 20)",
+    "createdAt": "2026-12-08T05:53:28.696Z"
+  },
+  {
+    "id": "rev_1796709207531_633",
+    "roomId": "rapid_19",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:27.531Z"
+  },
+  {
+    "id": "rev_1796709207392_660",
+    "roomId": "rapid_18",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:27.392Z"
+  },
+  {
+    "id": "rev_1796709207266_819",
+    "roomId": "rapid_17",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:27.266Z"
+  },
+  {
+    "id": "rev_1796709207126_381",
+    "roomId": "rapid_16",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:27.126Z"
+  },
+  {
+    "id": "rev_1796709206985_849",
+    "roomId": "rapid_15",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:26.985Z"
+  },
+  {
+    "id": "rev_1796709206799_505",
+    "roomId": "rapid_14",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:26.799Z"
+  },
+  {
+    "id": "rev_1796709206676_464",
+    "roomId": "rapid_13",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:26.676Z"
+  },
+  {
+    "id": "rev_1796709206552_987",
+    "roomId": "rapid_12",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:26.552Z"
+  },
+  {
+    "id": "rev_1796709206366_208",
+    "roomId": "rapid_11",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:26.366Z"
+  },
+  {
+    "id": "rev_1796709206225_599",
+    "roomId": "rapid_10",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:26.225Z"
+  },
+  {
+    "id": "rev_1796709206052_791",
+    "roomId": "rapid_9",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:26.052Z"
+  },
+  {
+    "id": "rev_1796709205913_310",
+    "roomId": "rapid_8",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:25.913Z"
+  },
+  {
+    "id": "rev_1796709205805_789",
+    "roomId": "rapid_7",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:25.805Z"
+  },
+  {
+    "id": "rev_1796709205681_685",
+    "roomId": "rapid_6",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:25.680Z"
+  },
+  {
+    "id": "rev_1796709205511_304",
+    "roomId": "rapid_5",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:25.511Z"
+  },
+  {
+    "id": "rev_1796709205371_957",
+    "roomId": "rapid_4",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:25.371Z"
+  },
+  {
+    "id": "rev_1796709205245_367",
+    "roomId": "rapid_3",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:25.245Z"
+  },
+  {
+    "id": "rev_1796709205105_354",
+    "roomId": "rapid_2",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:25.105Z"
+  },
+  {
+    "id": "rev_1796709204980_333",
+    "roomId": "rapid_1",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:24.980Z"
+  },
+  {
+    "id": "rev_1796709204840_492",
+    "roomId": "rapid_0",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-08T05:53:24.840Z"
+  },
+  {
+    "id": "rev_1796709204762_566",
+    "roomId": "r1",
+    "amount": 1,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 1 ETB (pot: 20)",
+    "createdAt": "2026-12-08T05:53:24.762Z"
+  },
+  {
+    "id": "rev_1796627484840_556",
+    "roomId": "dup_r",
+    "amount": 1,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 1 ETB (pot: 20)",
+    "createdAt": "2026-12-07T07:11:24.840Z"
+  },
+  {
+    "id": "rev_1796627483664_923",
+    "roomId": "rapid_19",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:23.664Z"
+  },
+  {
+    "id": "rev_1796627483508_589",
+    "roomId": "rapid_18",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:23.508Z"
+  },
+  {
+    "id": "rev_1796627483353_390",
+    "roomId": "rapid_17",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:23.353Z"
+  },
+  {
+    "id": "rev_1796627483243_444",
+    "roomId": "rapid_16",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:23.243Z"
+  },
+  {
+    "id": "rev_1796627483088_570",
+    "roomId": "rapid_15",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:23.088Z"
+  },
+  {
+    "id": "rev_1796627482952_280",
+    "roomId": "rapid_14",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:22.952Z"
+  },
+  {
+    "id": "rev_1796627482812_437",
+    "roomId": "rapid_13",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:22.812Z"
+  },
+  {
+    "id": "rev_1796627482673_967",
+    "roomId": "rapid_12",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:22.673Z"
+  },
+  {
+    "id": "rev_1796627482518_894",
+    "roomId": "rapid_11",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:22.518Z"
+  },
+  {
+    "id": "rev_1796627482423_790",
+    "roomId": "rapid_10",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:22.423Z"
+  },
+  {
+    "id": "rev_1796627482298_935",
+    "roomId": "rapid_9",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:22.298Z"
+  },
+  {
+    "id": "rev_1796627482144_404",
+    "roomId": "rapid_8",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:22.144Z"
+  },
+  {
+    "id": "rev_1796627482005_851",
+    "roomId": "rapid_7",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:22.005Z"
+  },
+  {
+    "id": "rev_1796627481880_587",
+    "roomId": "rapid_6",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:21.880Z"
+  },
+  {
+    "id": "rev_1796627481758_541",
+    "roomId": "rapid_5",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:21.758Z"
+  },
+  {
+    "id": "rev_1796627481605_553",
+    "roomId": "rapid_4",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:21.604Z"
+  },
+  {
+    "id": "rev_1796627481449_946",
+    "roomId": "rapid_3",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:21.449Z"
+  },
+  {
+    "id": "rev_1796627481324_313",
+    "roomId": "rapid_2",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:21.324Z"
+  },
+  {
+    "id": "rev_1796627481215_385",
+    "roomId": "rapid_1",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:21.215Z"
+  },
+  {
+    "id": "rev_1796627481060_373",
+    "roomId": "rapid_0",
+    "amount": 3,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 3 ETB (pot: 50)",
+    "createdAt": "2026-12-07T07:11:21.060Z"
+  },
+  {
+    "id": "rev_1796627480952_129",
+    "roomId": "r1",
+    "amount": 1,
+    "feeType": "RAKE",
+    "gameType": "CONQUER",
+    "description": "13% Rake (CONQUER): 1 ETB (pot: 20)",
+    "createdAt": "2026-12-07T07:11:20.952Z"
+  },
+  {
     "id": "rev_1796622018882_929",
     "roomId": "dup_r",
     "amount": 1,

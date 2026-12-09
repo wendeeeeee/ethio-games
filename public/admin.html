@@ -563,38 +563,21 @@
         <span class="stat-val pending" id="statPendingCount">0</span>
       </div>
       <div class="stat-card">
-        <span class="stat-label">የተረጋገጠ ጠቅላላ (Approved)</span>
-        <span class="stat-val approved" id="statApprovedSum">0 ETB</span>
-      </div>
-      <div class="stat-card">
         <span class="stat-label">ጠቅላላ ጥያቄዎች (Total)</span>
         <span class="stat-val" id="statTotalCount">0</span>
       </div>
     </div>
 
-    <!-- System Maintenance / Update Control -->
-    <div id="maintenanceControlCard"
-      style="background: #1e293b; border: 1.5px solid #334155; border-radius: 14px; padding: 14px 16px; margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
-      <div style="display: flex; align-items: center; gap: 10px;">
-        <span id="maintenanceStatusBadge"
-          style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 800; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35);">
-          🟢 Live (ክፍት ነው)
-        </span>
-        <span style="font-size: 13px; color: #cbd5e1; font-weight: 700;">የሲስተም መቆጣጠሪያ (Maintenance / Update)</span>
-      </div>
-      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1; justify-content: flex-end;">
-        <select id="maintenanceModeSelect"
-          style="padding: 8px 10px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; color: #f8fafc; font-size: 12px; font-weight: 700;">
-          <option value="maintenance">🛠️ Under Maintenance</option>
-          <option value="update">🔄 System Update</option>
-        </select>
-        <input type="text" id="maintenanceMsgInput" placeholder="አማራጭ መልእክት (ባዶ ከተዉት ነባሩን ይጠቀማል)..."
-          style="padding: 8px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; color: #f8fafc; font-size: 12px; min-width: 220px; flex: 1; max-width: 340px;">
-        <button type="button" id="maintenanceToggleBtn"
-          style="padding: 8px 16px; border-radius: 9px; border: none; font-size: 13px; font-weight: 800; cursor: pointer; background: #ef4444; color: #fff; white-space: nowrap;">
-          🔒 ዝጋ (Turn ON)
-        </button>
-      </div>
+    <!-- Read-only Reminder Banner (ONLY shown when Maintenance / Update is currently ON so admin never forgets) -->
+    <div id="maintenanceLockedReminder"
+      style="display: none; background: rgba(239, 68, 68, 0.14); border: 1.5px solid rgba(239, 68, 68, 0.5); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+      <span id="maintenanceLockedReminderText" style="font-size: 13px; font-weight: 800; color: #fca5a5;">
+        🔒 ሲስተሙ አሁን ተዘግቷል (Maintenance / Update ON)
+      </span>
+      <button type="button" id="openSettingsTabFromReminderBtn"
+        style="padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(248, 113, 113, 0.5); background: #1e293b; color: #f8fafc; font-size: 12px; font-weight: 700; cursor: pointer;">
+        🛠️ ጥገና ገጽ ክፈት
+      </button>
     </div>
 
     <!-- Tabs Bar -->
@@ -617,6 +600,9 @@
       </button>
       <button class="tab-btn" data-tab="revenue" id="tabRevenueBtn">
         💰 System Revenue
+      </button>
+      <button class="tab-btn" data-tab="settings" id="tabSettingsBtn">
+        🛠️ ጥገና (Settings) <span class="tab-badge" id="maintenanceActiveBadge" style="display:none; background: #ef4444;">ON</span>
       </button>
     </div>
 
@@ -683,41 +669,111 @@
 
     <!-- System Commission / Revenue Panel -->
     <div id="revenuePanel" style="display: none; flex-direction: column; gap: 14px;">
-      <div
-        style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 14px 16px;">
-        <div>
-          <div style="font-weight: 800; font-size: 15px; color: #f8fafc;">💰 System Revenue</div>
-          <div id="revenueSummarySubtitle" style="font-size: 12px; color: #94a3b8; margin-top: 2px;">በኢትዮጵያ ሰዓት (EAT) በየቀኑ የተቆረጠ ጠቅላላ ገቢ</div>
-        </div>
-        <button id="refreshRevenueBtn"
-          style="background: #334155; border: none; color: #cbd5e1; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;">🔄 Refresh</button>
-      </div>
-
-      <div id="revenueOverviewGrid"
-        style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px;">
-        <div class="stat-card">
-          <span class="stat-label">የዛሬ ገቢ (Today)</span>
-          <span class="stat-val approved" id="revTodayVal">0 ETB</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">የትላንት ገቢ (Yesterday)</span>
-          <span class="stat-val" id="revYesterdayVal">0 ETB</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">የዚህ ወር ገቢ (Month)</span>
-          <span class="stat-val" style="color: #60a5fa;" id="revMonthVal">0 ETB</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">ጠቅላላ የሲስተም ገቢ (Total)</span>
-          <span class="stat-val approved" id="revTotalVal">0 ETB</span>
+      <!-- Revenue Auth Gate -->
+      <div id="revenueAuthCard"
+        style="background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 22px 18px; max-width: 420px; width: 100%; margin: 12px auto;">
+        <div style="font-weight: 800; font-size: 16px; color: #f8fafc; margin-bottom: 4px;">🔐 System Revenue Login</div>
+        <div style="font-size: 12px; color: #94a3b8; margin-bottom: 14px;">የሲስተም ገቢን እና የተረጋገጠ ጠቅላላ ለማየት እባክዎ የገቢ መግቢያ ያስገቡ</div>
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <input id="revEmailInput" type="email" placeholder="ኢሜይል (Email)" autocomplete="username"
+            style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #f8fafc; padding: 10px 12px; border-radius: 9px; font-size: 14px; outline: none;">
+          <input id="revPassInput" type="password" placeholder="የይለፍ ቃል (Password)" autocomplete="current-password"
+            style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #f8fafc; padding: 10px 12px; border-radius: 9px; font-size: 14px; outline: none;">
+          <button id="revLoginBtn"
+            style="width: 100%; background: #10b981; border: none; color: #0f172a; padding: 11px; border-radius: 9px; font-size: 14px; font-weight: 800; cursor: pointer;">ግባ (Unlock Revenue)</button>
+          <div id="revAuthErr" style="display: none; color: #fca5a5; font-size: 12px; font-weight: 700;">❌ የተሳሳተ ኢሜይል ወይም የይለፍ ቃል!</div>
         </div>
       </div>
 
-      <div style="background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 14px 16px;">
-        <div style="font-weight: 800; font-size: 14px; color: #f8fafc; margin-bottom: 10px;">📅 በየቀኑ የተሰራ ጠቅላላ ገቢ (Daily Totals)</div>
-        <div id="revenueDailyContainer" style="display: flex; flex-direction: column; gap: 8px;">
-          <div class="empty-state" style="padding: 20px;">
-            <div class="empty-text">በመጫን ላይ...</div>
+      <!-- Unlocked Revenue Content -->
+      <div id="revenueContentWrap" style="display: none; flex-direction: column; gap: 14px;">
+        <div
+          style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 14px 16px;">
+          <div>
+            <div style="font-weight: 800; font-size: 15px; color: #f8fafc;">💰 System Revenue</div>
+            <div id="revenueSummarySubtitle" style="font-size: 12px; color: #94a3b8; margin-top: 2px;">በኢትዮጵያ ሰዓት (EAT) በየቀኑ የተቆረጠ ጠቅላላ ገቢ</div>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <button id="refreshRevenueBtn"
+              style="background: #334155; border: none; color: #cbd5e1; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;">🔄 Refresh</button>
+            <button id="revLockBtn"
+              style="background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;">🔒 Lock</button>
+          </div>
+        </div>
+
+        <div id="revenueOverviewGrid"
+          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px;">
+          <div class="stat-card">
+            <span class="stat-label">የተረጋገጠ ጠቅላላ (Approved)</span>
+            <span class="stat-val approved" id="revApprovedDepositsVal">0 ETB</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">የዛሬ ገቢ (Today)</span>
+            <span class="stat-val approved" id="revTodayVal">0 ETB</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">የትላንት ገቢ (Yesterday)</span>
+            <span class="stat-val" id="revYesterdayVal">0 ETB</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">የዚህ ወር ገቢ (Month)</span>
+            <span class="stat-val" style="color: #60a5fa;" id="revMonthVal">0 ETB</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">ጠቅላላ የሲስተም ገቢ (Total)</span>
+            <span class="stat-val approved" id="revTotalVal">0 ETB</span>
+          </div>
+        </div>
+
+        <div style="background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 14px 16px;">
+          <div style="font-weight: 800; font-size: 14px; color: #f8fafc; margin-bottom: 10px;">📅 በየቀኑ የተሰራ ጠቅላላ ገቢ (Daily Totals)</div>
+          <div id="revenueDailyContainer" style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="empty-state" style="padding: 20px;">
+              <div class="empty-text">በመጫን ላይ...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Dedicated Maintenance / Settings Panel -->
+    <div id="settingsPanel" style="display: none; flex-direction: column; gap: 14px;">
+      <div id="maintenanceControlCard"
+        style="background: #1e293b; border: 1.5px solid #334155; border-radius: 14px; padding: 18px 18px; display: flex; flex-direction: column; gap: 14px;">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
+          <div>
+            <div style="font-weight: 800; font-size: 16px; color: #f8fafc;">🛠️ የሲስተም መቆጣጠሪያ (Maintenance / System Update)</div>
+            <div style="font-size: 12px; color: #94a3b8; margin-top: 3px;">
+              ሲስተሙን ለጥገና ወይም ለማሻሻያ ለሁሉም ተጫዋቾች ለመዝጋትና ለመክፈት (በስህተት እንዳይነካ እዚህ ተለይቶ ተቀምጧል)
+            </div>
+          </div>
+          <span id="maintenanceStatusBadge"
+            style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 800; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35);">
+            🟢 Live (ክፍት ነው)
+          </span>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 14px;">
+          <div style="display: flex; flex-direction: column; gap: 6px;">
+            <label for="maintenanceModeSelect" style="font-size: 12px; font-weight: 700; color: #cbd5e1;">ሁኔታ (Mode)</label>
+            <select id="maintenanceModeSelect"
+              style="padding: 10px 12px; background: #1e293b; border: 1px solid #475569; border-radius: 9px; color: #f8fafc; font-size: 13px; font-weight: 700;">
+              <option value="maintenance">🛠️ Under Maintenance</option>
+              <option value="update">🔄 System Update</option>
+            </select>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 6px;">
+            <label for="maintenanceMsgInput" style="font-size: 12px; font-weight: 700; color: #cbd5e1;">ለተጫዋቾች የሚታይ መልእክት (አማራጭ)</label>
+            <input type="text" id="maintenanceMsgInput" placeholder="አማራጭ መልእክት (ባዶ ከተዉት ነባሩን ይጠቀማል)..."
+              style="padding: 10px 12px; background: #1e293b; border: 1px solid #475569; border-radius: 9px; color: #f8fafc; font-size: 13px; width: 100%;">
+          </div>
+
+          <div style="display: flex; justify-content: flex-end; margin-top: 4px;">
+            <button type="button" id="maintenanceToggleBtn"
+              style="padding: 11px 20px; border-radius: 10px; border: none; font-size: 14px; font-weight: 800; cursor: pointer; background: #ef4444; color: #fff; white-space: nowrap;">
+              🔒 ዝጋ (Turn ON)
+            </button>
           </div>
         </div>
       </div>
@@ -735,6 +791,7 @@
   <script src="/socket.io/socket.io.js"></script>
   <script>
     let adminKey = localStorage.getItem('conquer_admin_key') || '';
+    let revenueKey = sessionStorage.getItem('conquer_revenue_key') || '';
     let currentTab = 'pending';
     let depositsData = [];
     let depositsPage = 1;
@@ -779,6 +836,8 @@
     const tabLiveBtn = document.getElementById('tabLiveBtn');
     const tabRevenueBtn = document.getElementById('tabRevenueBtn');
     const revenuePanel = document.getElementById('revenuePanel');
+    const tabSettingsBtn = document.getElementById('tabSettingsBtn');
+    const settingsPanel = document.getElementById('settingsPanel');
     const refreshRevenueBtn = document.getElementById('refreshRevenueBtn');
     const pendingBadge = document.getElementById('pendingBadge');
     const withdrawBadge = document.getElementById('withdrawBadge');
@@ -799,7 +858,6 @@
     let usersPage = 1;
     const USERS_PER_PAGE = 10;
     const statPendingCount = document.getElementById('statPendingCount');
-    const statApprovedSum = document.getElementById('statApprovedSum');
     const statTotalCount = document.getElementById('statTotalCount');
     const toast = document.getElementById('toast');
 
@@ -845,7 +903,8 @@
           loadWithdrawals();
           loadUsers();
           loadLivePlayers();
-          loadRevenue();
+          syncRevenueAuthUI();
+          if (revenueKey) loadRevenue();
           loadMaintenanceStatus();
         } else {
           authErr.textContent = data?.message || 'የተሳሳተ Username ወይም Password ነው!';
@@ -883,7 +942,8 @@
           loadWithdrawals();
           loadUsers();
           loadLivePlayers();
-          loadRevenue();
+          syncRevenueAuthUI();
+          if (revenueKey) loadRevenue();
           loadMaintenanceStatus();
         } else {
           authErr.style.display = 'block';
@@ -896,7 +956,10 @@
 
     logoutBtn.addEventListener('click', () => {
       localStorage.removeItem('conquer_admin_key');
+      sessionStorage.removeItem('conquer_revenue_key');
       adminKey = '';
+      revenueKey = '';
+      syncRevenueAuthUI();
       authOverlay.style.display = 'flex';
       pinInput.value = '';
     });
@@ -909,11 +972,13 @@
       if (tabUsersBtn) tabUsersBtn.classList.toggle('active', tab === 'users');
       if (tabLiveBtn) tabLiveBtn.classList.toggle('active', tab === 'live');
       if (tabRevenueBtn) tabRevenueBtn.classList.toggle('active', tab === 'revenue');
+      if (tabSettingsBtn) tabSettingsBtn.classList.toggle('active', tab === 'settings');
       depositList.style.display = (tab === 'pending' || tab === 'all') ? 'flex' : 'none';
       if (withdrawalsList) withdrawalsList.style.display = tab === 'withdraws' ? 'flex' : 'none';
       if (usersPanel) usersPanel.style.display = tab === 'users' ? 'flex' : 'none';
       if (livePlayersPanel) livePlayersPanel.style.display = tab === 'live' ? 'flex' : 'none';
       if (revenuePanel) revenuePanel.style.display = tab === 'revenue' ? 'flex' : 'none';
+      if (settingsPanel) settingsPanel.style.display = tab === 'settings' ? 'flex' : 'none';
     }
 
     tabPendingBtn.addEventListener('click', () => {
@@ -950,10 +1015,27 @@
       });
     }
 
+    function syncRevenueAuthUI() {
+      const authCard = document.getElementById('revenueAuthCard');
+      const contentWrap = document.getElementById('revenueContentWrap');
+      const errEl = document.getElementById('revAuthErr');
+      if (authCard) authCard.style.display = revenueKey ? 'none' : 'block';
+      if (contentWrap) contentWrap.style.display = revenueKey ? 'flex' : 'none';
+      if (errEl && revenueKey) errEl.style.display = 'none';
+    }
+
     if (tabRevenueBtn) {
       tabRevenueBtn.addEventListener('click', () => {
         setActiveTab('revenue');
-        loadRevenue();
+        syncRevenueAuthUI();
+        if (revenueKey) loadRevenue();
+      });
+    }
+
+    if (tabSettingsBtn) {
+      tabSettingsBtn.addEventListener('click', () => {
+        setActiveTab('settings');
+        loadMaintenanceStatus();
       });
     }
 
@@ -961,12 +1043,71 @@
       refreshRevenueBtn.addEventListener('click', loadRevenue);
     }
 
+    const revLoginBtnEl = document.getElementById('revLoginBtn');
+    const revEmailInputEl = document.getElementById('revEmailInput');
+    const revPassInputEl = document.getElementById('revPassInput');
+    const revLockBtnEl = document.getElementById('revLockBtn');
+
+    async function submitRevenueLogin() {
+      if (!adminKey) return;
+      const email = revEmailInputEl ? revEmailInputEl.value.trim() : '';
+      const password = revPassInputEl ? revPassInputEl.value : '';
+      const errEl = document.getElementById('revAuthErr');
+      if (errEl) errEl.style.display = 'none';
+      try {
+        const res = await fetch('/api/admin/revenue/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ adminKey, email, password })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data && data.success && data.revenueKey) {
+          revenueKey = data.revenueKey;
+          sessionStorage.setItem('conquer_revenue_key', revenueKey);
+          if (revPassInputEl) revPassInputEl.value = '';
+          syncRevenueAuthUI();
+          loadRevenue();
+        } else {
+          if (errEl) errEl.style.display = 'block';
+        }
+      } catch (e) {
+        if (errEl) errEl.style.display = 'block';
+      }
+    }
+
+    if (revLoginBtnEl) {
+      revLoginBtnEl.addEventListener('click', submitRevenueLogin);
+    }
+    if (revPassInputEl) {
+      revPassInputEl.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') submitRevenueLogin();
+      });
+    }
+    if (revLockBtnEl) {
+      revLockBtnEl.addEventListener('click', () => {
+        revenueKey = '';
+        sessionStorage.removeItem('conquer_revenue_key');
+        syncRevenueAuthUI();
+      });
+    }
+
     async function loadRevenue() {
       if (!adminKey) return;
+      if (!revenueKey) {
+        syncRevenueAuthUI();
+        return;
+      }
       try {
-        const res = await fetch(`/api/admin/revenue?adminKey=${encodeURIComponent(adminKey)}`);
-        const data = await res.json();
+        const res = await fetch(`/api/admin/revenue?adminKey=${encodeURIComponent(adminKey)}&revenueKey=${encodeURIComponent(revenueKey)}`);
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403 || (data && data.revenueAuthRequired)) {
+          revenueKey = '';
+          sessionStorage.removeItem('conquer_revenue_key');
+          syncRevenueAuthUI();
+          return;
+        }
         if (data && data.success) {
+          syncRevenueAuthUI();
           renderRevenue(data);
         }
       } catch (e) { }
@@ -975,17 +1116,20 @@
     function renderRevenue(data) {
       if (!data) return;
       latestRevenueData = data;
+      const approvedTotal = Number(data.approvedDepositsTotal || 0);
       const todayRev = Number(data.todayRevenue || 0);
       const yesterdayRev = Number(data.yesterdayRevenue || 0);
       const monthRev = Number(data.monthRevenue || 0);
       const totalRev = Number(data.totalRevenue || 0);
 
+      const revApprovedVal = document.getElementById('revApprovedDepositsVal');
       const revTodayVal = document.getElementById('revTodayVal');
       const revYesterdayVal = document.getElementById('revYesterdayVal');
       const revMonthVal = document.getElementById('revMonthVal');
       const revTotalVal = document.getElementById('revTotalVal');
       const dailyContainer = document.getElementById('revenueDailyContainer');
 
+      if (revApprovedVal) revApprovedVal.textContent = `${approvedTotal.toLocaleString()} ETB`;
       if (revTodayVal) revTodayVal.textContent = `${todayRev.toLocaleString()} ETB`;
       if (revYesterdayVal) revYesterdayVal.textContent = `${yesterdayRev.toLocaleString()} ETB`;
       if (revMonthVal) revMonthVal.textContent = `${monthRev.toLocaleString()} ETB`;
@@ -1238,7 +1382,7 @@
       loadWithdrawals();
       loadUsers();
       loadLivePlayers();
-      loadRevenue();
+      if (revenueKey) loadRevenue();
     });
 
     // Fix All Approved: marks all PENDING deposits AND withdrawals as APPROVED without crediting/double-processing
@@ -1304,11 +1448,8 @@
       const pendingDeps = depositsData.filter(d => d.status === 'PENDING');
       const pendingWds = withdrawalsData.filter(w => w.status === 'PENDING');
       const totalPending = pendingDeps.length + pendingWds.length;
-      const approved = depositsData.filter(d => d.status === 'APPROVED');
-      const approvedSum = approved.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
 
       statPendingCount.textContent = totalPending;
-      statApprovedSum.textContent = `${approvedSum.toLocaleString()} ETB`;
       statTotalCount.textContent = depositsData.length + withdrawalsData.length;
 
       if (totalPending > 0) {
@@ -1778,7 +1919,18 @@
     const maintenanceModeSelect = document.getElementById('maintenanceModeSelect');
     const maintenanceMsgInput = document.getElementById('maintenanceMsgInput');
     const maintenanceToggleBtn = document.getElementById('maintenanceToggleBtn');
+    const maintenanceActiveBadge = document.getElementById('maintenanceActiveBadge');
+    const maintenanceLockedReminder = document.getElementById('maintenanceLockedReminder');
+    const maintenanceLockedReminderText = document.getElementById('maintenanceLockedReminderText');
+    const openSettingsTabFromReminderBtn = document.getElementById('openSettingsTabFromReminderBtn');
     let currentMaintenanceEnabled = false;
+
+    if (openSettingsTabFromReminderBtn) {
+      openSettingsTabFromReminderBtn.addEventListener('click', () => {
+        setActiveTab('settings');
+        loadMaintenanceStatus();
+      });
+    }
 
     function renderMaintenanceUI(state) {
       if (!state) return;
@@ -1788,6 +1940,17 @@
       }
       if (maintenanceMsgInput && typeof state.customMessage === 'string' && document.activeElement !== maintenanceMsgInput) {
         maintenanceMsgInput.value = state.customMessage;
+      }
+      if (maintenanceActiveBadge) {
+        maintenanceActiveBadge.style.display = currentMaintenanceEnabled ? 'inline-block' : 'none';
+      }
+      if (maintenanceLockedReminder) {
+        maintenanceLockedReminder.style.display = currentMaintenanceEnabled ? 'flex' : 'none';
+      }
+      if (maintenanceLockedReminderText && currentMaintenanceEnabled) {
+        maintenanceLockedReminderText.textContent = state.mode === 'update'
+          ? '🔄 ሲስተሙ በ System Update ተዘግቷል (ተጫዋቾች ታግደዋል)'
+          : '🛠️ ሲስተሙ በ Maintenance ተዘግቷል (ተጫዋቾች ታግደዋል)';
       }
       if (currentMaintenanceEnabled) {
         if (maintenanceCard) maintenanceCard.style.borderColor = '#ef4444';
@@ -1850,6 +2013,14 @@
 
     if (maintenanceToggleBtn) {
       maintenanceToggleBtn.addEventListener('click', () => {
+        if (!currentMaintenanceEnabled) {
+          const modeLabel = (maintenanceModeSelect && maintenanceModeSelect.value === 'update')
+            ? '🔄 System Update'
+            : '🛠️ Under Maintenance';
+          if (!confirm(`⚠️ እርግጠኛ ነህ ሲስተሙን በ "${modeLabel}" ለሁሉም ተጫዋቾች መዝጋት ትፈልጋለህ?\n\nሲዘጋ ተጫዋቾች መግባትም ሆነ አዲስ ጨዋታ መፍጠር አይችሉም!`)) {
+            return;
+          }
+        }
         saveMaintenanceState(!currentMaintenanceEnabled);
       });
     }
@@ -1867,11 +2038,11 @@
       loadDeposits();
       loadWithdrawals();
       loadLivePlayers();
-      if (currentTab === 'revenue') loadRevenue();
+      if (currentTab === 'revenue' && revenueKey) loadRevenue();
     }, 10000);
     setTimeout(loadWithdrawals, 800);
     setTimeout(loadLivePlayers, 1000);
-    setTimeout(loadRevenue, 1200);
+    setTimeout(() => { if (revenueKey) loadRevenue(); }, 1200);
   </script>
 </body>
 

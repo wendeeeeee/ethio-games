@@ -1353,7 +1353,7 @@ class WalletManager {
     const dbRows = [];
     try {
       const pageSize = 1000;
-      for (let page = 0; page < 5; page++) {
+      for (let page = 0; page < 100; page++) {
         const from = page * pageSize;
         const to = from + pageSize - 1;
         const { data, error } = await supabase
@@ -1414,7 +1414,7 @@ class WalletManager {
       if (r.type === 'GAME_WIN') {
         const rid = r.room_id ? String(r.room_id) : '';
         if (rid && (hasNearbyTimestamp(explicitTimestampsByRoom, rid, createdIso, 120000) ||
-                    hasNearbyTimestamp(backfillWinTimestampsByRoom, rid, createdIso, 60000))) {
+          hasNearbyTimestamp(backfillWinTimestampsByRoom, rid, createdIso, 60000))) {
           continue;
         }
         const m = String(r.description || '').match(/rake:\s*([\d.]+)/i);

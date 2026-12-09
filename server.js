@@ -614,15 +614,76 @@ app.get('/api/admin/users', async (req, res) => {
   }
 });
 
-// Admin: System Commission / Rake Revenue Report (Total + Daily in EAT UTC+3)
+const REVENUE_AUTH_EMAIL = 'wendebiruk02@gmail.com';
+const REVENUE_AUTH_PASS = 'wende3428';
+const REVENUE_SESSION_KEY = 'rev_wendebiruk02_wende3428_ok';
+
+function isRevenueAuthorized(key) {
+  return key === REVENUE_SESSION_KEY;
+}
+
+// Revenue Panel: Dedicated separate login inside Admin (rate-limited)
+app.post('/api/admin/revenue/login', rateLimit(10, 60000), (req, res) => {
+  const { adminKey, email, password } = req.body || {};
+  if (!isAdminAuthorized(adminKey)) {
+    return res.status(403).json({ success: false, message: 'Unauthorized' });
+  }
+  const e = String(email || '').trim().toLowerCase();
+  const p = String(password || '').trim();
+  if (e === REVENUE_AUTH_EMAIL && p === REVENUE_AUTH_PASS) {
+    return res.json({ success: true, revenueKey: REVENUE_SESSION_KEY });
+  }
+  return res.status(401).json({ success: false, message: 'የተሳሳተ Email ወይም Password ነው! እባክዎ እንደገና ይሞክሩ።' });
+});
+
+async function getApprovedDepositsSummary() {
+  if (depositManager.hasSupabaseTable !== false) {
+    try {
+      let total = 0;
+      let count = 0;
+      const pageSize = 1000;
+      for (let page = 0; page < 50; page++) {
+        const from = page * pageSize;
+        const to = from + pageSize - 1;
+        const { data, error } = await supabase
+          .from('deposits')
+          .select('amount')
+          .eq('status', 'APPROVED')
+          .range(from, to);
+        if (error) throw error;
+        if (!Array.isArray(data) || data.length === 0) break;
+        for (const r of data) {
+          total += Number(r.amount) || 0;
+          count += 1;
+        }
+        if (data.length < pageSize) break;
+      }
+      return { approvedDepositsTotal: total, approvedDepositsCount: count };
+    } catch (e) { }
+  }
+  const approved = depositManager.getAllDeposits(100000).filter(d => d && d.status === 'APPROVED');
+  return {
+    approvedDepositsTotal: approved.reduce((sum, d) => sum + (Number(d.amount) || 0), 0),
+    approvedDepositsCount: approved.length
+  };
+}
+
+// Admin: System Commission / Rake Revenue Report (Total + Daily in EAT UTC+3, requires Revenue Login)
 app.get('/api/admin/revenue', async (req, res) => {
   const adminKey = req.query.adminKey || req.headers['x-admin-key'];
   if (!isAdminAuthorized(adminKey)) {
     return res.status(403).json({ success: false, message: 'Unauthorized' });
   }
+  const revenueKey = req.query.revenueKey || req.headers['x-revenue-key'];
+  if (!isRevenueAuthorized(revenueKey)) {
+    return res.status(403).json({ success: false, revenueAuthRequired: true, message: 'Revenue login required' });
+  }
   try {
-    const report = await walletManager.getAdminRevenueReport();
-    res.json({ success: true, ...report });
+    const [report, depSummary] = await Promise.all([
+      walletManager.getAdminRevenueReport(),
+      getApprovedDepositsSummary()
+    ]);
+    res.json({ success: true, ...report, ...depSummary });
   } catch (err) {
     console.error('[Admin Revenue] Error:', err.message);
     res.status(500).json({ success: false, message: err.message });
