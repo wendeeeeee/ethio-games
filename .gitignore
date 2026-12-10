@@ -3,4 +3,4 @@ node_modules/
 *.log
 .env
 .env.*
-data/*.json
+data/telegram_links.json

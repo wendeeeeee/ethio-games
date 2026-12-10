@@ -16,40 +16,10 @@ function isGenericName(name) {
 
 let storedName = localStorage.getItem('conquer_user_name') || '';
 let userPhone = localStorage.getItem('conquer_user_phone') || '';
-let authToken = localStorage.getItem('conquer_auth_token') || '';
 let isUserRegistered = localStorage.getItem('conquer_user_registered') === 'true' && Boolean(userPhone);
 let playerName = storedName || (isUserRegistered ? 'ተጫዋች' : '');
 let currentUserBalance = isUserRegistered ? (Number(localStorage.getItem('conquer_user_balance')) || 0) : 0;
-let socket = io({ auth: { token: authToken } });
-
-function escapeHtml(str) {
-  if (str === null || str === undefined) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function setClientAuthToken(tok) {
-  authToken = tok || '';
-  if (authToken) localStorage.setItem('conquer_auth_token', authToken);
-  else localStorage.removeItem('conquer_auth_token');
-  if (socket) socket.auth = { token: authToken };
-}
-
-async function authFetch(url, options = {}) {
-  const headers = { ...(options.headers || {}) };
-  if (authToken && !headers['Authorization']) {
-    headers['Authorization'] = `Bearer ${authToken}`;
-  }
-  const res = await fetch(url, { ...options, headers });
-  if (res.status === 401 && isUserRegistered) {
-    setClientAuthToken('');
-  }
-  return res;
-}
+let socket = io();
 let currentRoomId = null;
 let currentGameState = null;
 let selectedCardId = null;
@@ -495,9 +465,8 @@ function updateTurnDisplay(state) {
   let sec = Math.max(0, baseLeft - elapsed);
   sec = Math.min(60, Math.max(0, sec));
 
-  const safeOppName = escapeHtml(oppName);
   if (iAmEliminated) {
-    turnIndicator.innerHTML = `❌ ተሸንፈህ ከጨዋታው ወጥተሃል — የ${safeOppName} ተራ <span style="font-size: 13px; color: #cbd5e1; margin-left: 6px;">(⏳ ${sec}s)</span>`;
+    turnIndicator.innerHTML = `❌ ተሸንፈህ ከጨዋታው ወጥተሃል — የ${oppName} ተራ <span style="font-size: 13px; color: #cbd5e1; margin-left: 6px;">(⏳ ${sec}s)</span>`;
     turnIndicator.style.color = '#f87171';
   } else if (isMyTurn) {
     const actionHint = s.gameType === 'DAMA'
@@ -506,7 +475,7 @@ function updateTurnDisplay(state) {
     turnIndicator.innerHTML = `🔥 የአንተ ተራ${actionHint ? ` <span style="font-size: 13px; font-weight: 800; color: #fef08a;">${actionHint}</span>` : ''} <span style="font-size: 15px; font-weight: 900; color: ${sec <= 15 ? '#ef4444' : '#fef08a'}; margin-left: 6px;">(⏳ ${sec}s)</span>`;
     turnIndicator.style.color = '#4ade80';
   } else {
-    turnIndicator.innerHTML = `👤 የ${safeOppName} ተራ <span style="font-size: 14px; font-weight: 800; color: ${sec <= 15 ? '#ef4444' : '#cbd5e1'}; margin-left: 6px;">(⏳ ${sec}s)</span>`;
+    turnIndicator.innerHTML = `👤 የ${oppName} ተራ <span style="font-size: 14px; font-weight: 800; color: ${sec <= 15 ? '#ef4444' : '#cbd5e1'}; margin-left: 6px;">(⏳ ${sec}s)</span>`;
     turnIndicator.style.color = '#f5b041';
   }
 
@@ -517,23 +486,9 @@ function updateTurnDisplay(state) {
     else turnTimerBadge.classList.remove('urgent');
   }
 
-  const now = Date.now();
-  // Periodic self-healing state sync every 5s when waiting on opponent so a missed socket packet never sticks turn on opponent
-  if (!s._lastSyncAt) {
-    s._lastSyncAt = now;
-  } else if (!isMyTurn && sec > 0 && currentRoomId && socket && socket.connected && now - s._lastSyncAt >= 5000) {
-    s._lastSyncAt = now;
-    socket.emit('sync_game_state', { roomId: currentRoomId, userId, authToken });
-  }
-
-  // Sync with server before requesting timeout check so stale "opponent turn" UI never forfeits you
+  // Trigger server timeout check immediately when visible 60s countdown reaches 0s (Conquer, Seka, and Dama)
   if (sec <= 0 && currentRoomId) {
-    if (!s._syncedAtZero && socket && socket.connected) {
-      s._syncedAtZero = true;
-      s._lastSyncAt = now;
-      socket.emit('sync_game_state', { roomId: currentRoomId, userId, authToken });
-      return;
-    }
+    const now = Date.now();
     if (!s._lastTimeoutPing || now - s._lastTimeoutPing >= 2000) {
       s._lastTimeoutPing = now;
       const timeoutEv = s.gameType === 'DAMA'
@@ -543,14 +498,6 @@ function updateTurnDisplay(state) {
     }
   }
 }
-
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && currentRoomId && currentGameState && (currentGameState.status === 'PLAYING' || currentGameState.status === 'CUTTING_JOKER')) {
-    if (socket && socket.connected) {
-      socket.emit('sync_game_state', { roomId: currentRoomId, userId, authToken });
-    }
-  }
-});
 
 // Local 1-second interval to keep the turn timer and countdown ticking down smoothly
 setInterval(() => {
@@ -649,7 +596,6 @@ if (headerLogoutBtn) {
     localStorage.removeItem('conquer_user_name');
     localStorage.removeItem('conquer_user_phone');
     localStorage.removeItem('conquer_user_balance');
-    setClientAuthToken('');
 
     userId = 'user_' + Math.floor(1000 + Math.random() * 9000);
     localStorage.setItem('conquer_user_id', userId);
@@ -717,8 +663,8 @@ function renderTransactionHistory() {
       ? new Date(item.createdAt).toLocaleString('am-ET', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
       : '';
     const subInfo = isDeposit
-      ? `${escapeHtml((item.method || 'telebirr').toUpperCase())}${item.transactionId ? ` • TXN: ${escapeHtml(item.transactionId)}` : ''}`
-      : `${escapeHtml((item.method || 'telebirr').toUpperCase())}${item.accountNumber ? ` • ${escapeHtml(item.accountNumber)}` : ''}`;
+      ? `${(item.method || 'telebirr').toUpperCase()}${item.transactionId ? ` • TXN: ${item.transactionId}` : ''}`
+      : `${(item.method || 'telebirr').toUpperCase()}${item.accountNumber ? ` • ${item.accountNumber}` : ''}`;
 
     return `
       <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
@@ -749,8 +695,8 @@ async function openTransactionHistoryModal() {
   }
   try {
     const [depRes, wdRes] = await Promise.all([
-      authFetch(`/api/wallet/deposits/${encodeURIComponent(userId)}`),
-      authFetch(`/api/wallet/withdrawals/${encodeURIComponent(userId)}`)
+      fetch(`/api/wallet/deposits/${encodeURIComponent(userId)}`),
+      fetch(`/api/wallet/withdrawals/${encodeURIComponent(userId)}`)
     ]);
     const depData = await depRes.json();
     const wdData = await wdRes.json();
@@ -925,7 +871,7 @@ function closeRegistrationModal() {
 }
 
 function requireAuth(actionMessage) {
-  if (isUserRegistered && userPhone && authToken) {
+  if (isUserRegistered && userPhone) {
     if (!playerName) {
       playerName = 'ተጫዋች';
       localStorage.setItem('conquer_user_name', playerName);
@@ -1156,6 +1102,15 @@ if (loginForm) {
     const rawPhone = (loginPhoneInput ? loginPhoneInput.value : '').trim();
     const rawPass = (loginPassInput ? loginPassInput.value : '').trim();
 
+    // Check for Admin Credentials
+    if (rawPhone === 'wondewossenbefikaduabebe' && (rawPass === 'wende3428@D' || rawPass === 'wende3428')) {
+      localStorage.setItem('conquer_admin_key', 'wende3428@D');
+      localStorage.setItem('conquer_admin_user', 'wondewossenbefikaduabebe');
+      showSortToast('🔐 Welcome Admin! ወደ Admin ገጽ እየተዘዋወሩ ነው...');
+      setTimeout(() => { window.location.href = '/admin.html'; }, 600);
+      return;
+    }
+
     if (!rawPhone) {
       if (loginErrorMsg) {
         loginErrorMsg.textContent = 'እባክዎ ስልክ ቁጥር ያስገቡ';
@@ -1164,10 +1119,10 @@ if (loginForm) {
       return;
     }
 
-    const looksLikeUsername = /^[a-zA-Z][a-zA-Z0-9_.-]{3,}$/.test(rawPhone);
-    const cleanPhone = looksLikeUsername ? rawPhone : normalizeEthPhone(rawPhone);
+    const isAdminAttempt = rawPhone === 'wondewossenbefikaduabebe';
+    const cleanPhone = isAdminAttempt ? rawPhone : normalizeEthPhone(rawPhone);
     const ethRegex = /^0(9|7)\d{8}$/;
-    if (!looksLikeUsername && !ethRegex.test(cleanPhone)) {
+    if (!isAdminAttempt && !ethRegex.test(cleanPhone)) {
       if (loginErrorMsg) {
         loginErrorMsg.textContent = 'እባክዎ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር ያስገቡ (ምሳሌ፡ 0912345678)';
         loginErrorMsg.style.display = 'block';
@@ -1207,9 +1162,6 @@ if (loginForm) {
         const wPhone = w.phone || data.user?.phone || cleanPhone;
         const wBal = w.balance !== undefined ? w.balance : (data.user?.balance !== undefined ? data.user.balance : 1000);
 
-        if (data.token) {
-          setClientAuthToken(data.token);
-        }
         if (wId) {
           userId = wId;
           localStorage.setItem('conquer_user_id', userId);
@@ -1229,7 +1181,7 @@ if (loginForm) {
         });
 
         bindUserSocketListeners();
-        socket.emit('register_user', { userId, name: playerName, phone: userPhone, authToken });
+        socket.emit('register_user', { userId, name: playerName, phone: userPhone });
         closeRegistrationModal();
         maybeShowRegisteredDepositNotice();
         playWinSound();
@@ -1265,6 +1217,15 @@ if (registerForm) {
     const rawPhone = (regPhoneInput ? regPhoneInput.value : '').trim();
     const pass = (regPassInput ? regPassInput.value : '').trim();
     const confirmPass = (regConfirmPassInput ? regConfirmPassInput.value : '').trim();
+
+    // Check for Admin Credentials
+    if (rawName === 'wondewossenbefikaduabebe' && (pass === 'wende3428@D' || pass === 'wende3428')) {
+      localStorage.setItem('conquer_admin_key', 'wende3428@D');
+      localStorage.setItem('conquer_admin_user', 'wondewossenbefikaduabebe');
+      showSortToast('🔐 Welcome Admin! ወደ Admin ገጽ እየተዘዋወሩ ነው...');
+      setTimeout(() => { window.location.href = '/admin.html'; }, 600);
+      return;
+    }
 
     // Validation
     if (!rawName || rawName.length < 2) {
@@ -1327,9 +1288,6 @@ if (registerForm) {
         const wPhone = w.phone || cleanPhone;
         const wBal = w.balance !== undefined ? w.balance : 1000;
 
-        if (data.token) {
-          setClientAuthToken(data.token);
-        }
         userId = wId;
         playerName = wName;
         userPhone = wPhone;
@@ -1347,7 +1305,7 @@ if (registerForm) {
         });
 
         bindUserSocketListeners();
-        socket.emit('register_user', { userId, name: playerName, phone: userPhone, authToken });
+        socket.emit('register_user', { userId, name: playerName, phone: userPhone });
         closeRegistrationModal();
         playWinSound();
         showSortToast(`🎉 ምዝገባዎ ተሳክቷል! እንኳን ደህና መጡ ${rawName}!`);
@@ -1456,14 +1414,14 @@ if (playerNameInput) {
       if (walletUserDisplay) walletUserDisplay.textContent = playerName;
       const sNameDisp = document.getElementById('sekaPlayerNameDisplayVal');
       if (sNameDisp) sNameDisp.textContent = playerName;
-      if (userPhone) socket.emit('register_user', { userId, name: playerName, phone: userPhone, authToken });
+      if (userPhone) socket.emit('register_user', { userId, name: playerName, phone: userPhone });
     }
   });
 }
 
 // Socket connection
 socket.on('connect', () => {
-  socket.emit('register_user', { userId, name: playerName, phone: userPhone, authToken });
+  socket.emit('register_user', { userId, name: playerName, phone: userPhone });
   refreshRoomsList();
   const inGameView = gameView && gameView.style.display !== 'none';
   if (inGameView && currentGameState && currentGameState.status === 'FINISHED') {
@@ -1474,18 +1432,8 @@ socket.on('connect', () => {
   const savedActiveRoom = isActivelyInRoom
     ? currentRoomId
     : localStorage.getItem('conquer_active_room_id');
-  if (savedActiveRoom && userId && authToken) {
-    socket.emit('reconnect_active_game', { roomId: savedActiveRoom, userId, authToken });
-  }
-});
-
-socket.on('auth_required', ({ message } = {}) => {
-  setClientAuthToken('');
-  if (message) showSortToast(message);
-  if (userPhone) {
-    openLoginModal();
-  } else {
-    openRegistrationModal();
+  if (savedActiveRoom && userId) {
+    socket.emit('reconnect_active_game', { roomId: savedActiveRoom, userId });
   }
 });
 
@@ -1712,7 +1660,7 @@ function renderRecentWinners(list) {
     if (!items || items.length === 0) return '<div style="color: #64748b; font-size: 13px;">እስካሁን ያሸነፈ የለም</div>';
     return items.slice(0, 8).map(w => `
       <div style="display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; margin-bottom: 6px;">
-        <span style="font-weight: 700; color: #0f172a;">🏆 ${escapeHtml(w.winnerName)}${w.isDouble ? ' <span style="display:inline-block;margin-left:4px;padding:1px 6px;font-size:11px;font-weight:800;border-radius:999px;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;">🔥 2×</span>' : ''}</span>
+        <span style="font-weight: 700; color: #0f172a;">🏆 ${w.winnerName}${w.isDouble ? ' <span style="display:inline-block;margin-left:4px;padding:1px 6px;font-size:11px;font-weight:800;border-radius:999px;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;">🔥 2×</span>' : ''}</span>
         <span style="font-weight: 800; color: #059669;">+${(Number(w.netWin) || 0).toLocaleString()} ETB</span>
       </div>
     `).join('');
@@ -2639,7 +2587,7 @@ function openDepositModal() {
 async function loadPendingDeposits() {
   if (!depositPendingList || !depositPendingItems) return;
   try {
-    const res = await authFetch(`/api/wallet/deposits/${encodeURIComponent(userId)}`);
+    const res = await fetch(`/api/wallet/deposits/${userId}`);
     const data = await res.json();
     if (data.deposits && data.deposits.length > 0) {
       depositPendingItems.innerHTML = data.deposits.map(d => {
@@ -2654,8 +2602,8 @@ async function loadPendingDeposits() {
             <span class="pending-status" style="color: ${statusColor};">${statusLabel}</span>
           </div>
           <div class="pending-item-bottom">
-            <span class="pending-method">${d.method === 'telebirr' ? '📱' : d.method === 'cbebirr' ? '🏦' : '💳'} ${escapeHtml(d.method)}</span>
-            <span class="pending-txn">TXN: ${escapeHtml(d.transaction_id)}</span>
+            <span class="pending-method">${d.method === 'telebirr' ? '📱' : d.method === 'cbebirr' ? '🏦' : '💳'} ${d.method}</span>
+            <span class="pending-txn">TXN: ${d.transaction_id}</span>
             <span class="pending-date">${date}</span>
           </div>
         </div>`;
@@ -2818,7 +2766,7 @@ if (confirmDepositBtn) {
     if (depositBtnText) depositBtnText.textContent = '⏳ በማስገባት ላይ...';
 
     try {
-      const res = await authFetch('/api/wallet/deposit', {
+      const res = await fetch('/api/wallet/deposit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, amount: amt, method: selectedDepositMethod, transactionId: txnId })
@@ -2899,7 +2847,7 @@ function updateWithdrawUI() {
 async function loadPendingWithdrawals() {
   if (!withdrawPendingList || !withdrawPendingItems) return;
   try {
-    const res = await authFetch(`/api/wallet/withdrawals/${encodeURIComponent(userId)}`);
+    const res = await fetch(`/api/wallet/withdrawals/${userId}`);
     const data = await res.json();
     if (data.withdrawals && data.withdrawals.length > 0) {
       withdrawPendingItems.innerHTML = data.withdrawals.map(w => {
@@ -2915,7 +2863,7 @@ async function loadPendingWithdrawals() {
           </div>
           <div class="pending-item-bottom">
             <span class="pending-method">${w.method === 'cbe' ? '🏦 CBE' : '📱 Telebirr'}</span>
-            <span class="pending-txn">${escapeHtml(w.accountNumber || '')}</span>
+            <span class="pending-txn">${w.accountNumber || ''}</span>
             <span class="pending-date">${date}</span>
           </div>
         </div>`;
@@ -3022,7 +2970,7 @@ if (confirmWithdrawBtn) {
     if (withdrawBtnText) withdrawBtnText.textContent = '⏳ በመላክ ላይ...';
 
     try {
-      const res = await authFetch('/api/wallet/withdraw', {
+      const res = await fetch('/api/wallet/withdraw', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -3173,14 +3121,14 @@ async function refreshRoomsList() {
         return `
           <div class="room-list-item" style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
             <div>
-              <strong style="color: #065f46; font-size: 14px;">${escapeHtml(r.creatorName)}</strong>${ruleBadges}
+              <strong style="color: #065f46; font-size: 14px;">${r.creatorName}</strong>${ruleBadges}
               <div style="font-size: 12px; color: #475569; margin-top: 2px;">
                 ${r.stakeAmount} ETB • ${r.playersCount || 1}/${r.maxPlayers || 2} ተጫዋች
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
               <span class="waiting-countdown-badge" data-expires-at="${expAt}" style="font-size: 12px; color: #059669; font-weight: 700; background: #ffffff; padding: 4px 10px; border-radius: 16px; border: 1px solid #a7f3d0;">⏳ ${expSec}s</span>
-              ${(r.playersCount || 1) <= 1 ? `<button type="button" style="width: auto; padding: 5px 10px; font-size: 12px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 10px; font-weight: 700; cursor: pointer;" onclick="cancelCreatedRoom('${escapeHtml(r.roomId)}')">❌ ሰርዝ</button>` : ''}
+              ${(r.playersCount || 1) <= 1 ? `<button type="button" style="width: auto; padding: 5px 10px; font-size: 12px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 10px; font-weight: 700; cursor: pointer;" onclick="cancelCreatedRoom('${r.roomId}')">❌ ሰርዝ</button>` : ''}
             </div>
           </div>
         `;
@@ -3188,10 +3136,10 @@ async function refreshRoomsList() {
       return `
         <div class="room-list-item">
           <div>
-            <strong style="color: #0f172a; font-size: 14px;">${escapeHtml(r.creatorName)}</strong>${ruleBadges}
+            <strong style="color: #0f172a; font-size: 14px;">${r.creatorName}</strong>${ruleBadges}
             <div style="font-size: 12px; color: #64748b;">${r.stakeAmount} ETB • ${r.playersCount || 1}/${r.maxPlayers || 2} ተጫዋች ${r.expiresIn ? `• <span class="waiting-countdown-badge" data-expires-at="${expAt}" style="color: #059669; font-weight: 700;">⏳ ${expSec}s</span>` : ''}</div>
           </div>
-          <button class="btn-primary" style="width: auto; padding: 6px 14px; font-size: 12px;" onclick="joinRoom('${escapeHtml(r.roomId)}')">ግባ</button>
+          <button class="btn-primary" style="width: auto; padding: 6px 14px; font-size: 12px;" onclick="joinRoom('${r.roomId}')">ግባ</button>
         </div>
       `;
     }).join('');
@@ -3226,14 +3174,14 @@ async function refreshSekaRoomsList() {
         return `
           <div class="room-list-item" style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
             <div>
-              <strong style="color: #065f46; font-size: 14px;">${escapeHtml(r.creatorName)}</strong>${ruleBadges}
+              <strong style="color: #065f46; font-size: 14px;">${r.creatorName}</strong>${ruleBadges}
               <div style="font-size: 12px; color: #475569; margin-top: 2px;">
                 ${r.stakeAmount} ETB • ${r.playersCount || 1}/${r.maxPlayers || 2} ተጫዋች
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
               <span class="waiting-countdown-badge" data-expires-at="${expAt}" style="font-size: 12px; color: #059669; font-weight: 700; background: #ffffff; padding: 4px 10px; border-radius: 16px; border: 1px solid #a7f3d0;">⏳ ${expSec}s</span>
-              ${(r.playersCount || 1) <= 1 ? `<button type="button" style="width: auto; padding: 5px 10px; font-size: 12px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 10px; font-weight: 700; cursor: pointer;" onclick="cancelCreatedRoom('${escapeHtml(r.roomId)}')">❌ ሰርዝ</button>` : ''}
+              ${(r.playersCount || 1) <= 1 ? `<button type="button" style="width: auto; padding: 5px 10px; font-size: 12px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 10px; font-weight: 700; cursor: pointer;" onclick="cancelCreatedRoom('${r.roomId}')">❌ ሰርዝ</button>` : ''}
             </div>
           </div>
         `;
@@ -3241,13 +3189,13 @@ async function refreshSekaRoomsList() {
         return `
           <div class="room-list-item" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
             <div>
-              <strong style="color: #0f172a; font-size: 14px;">${escapeHtml(r.creatorName)}</strong>${ruleBadges}
+              <strong style="color: #0f172a; font-size: 14px;">${r.creatorName}</strong>${ruleBadges}
               <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
                 ${r.stakeAmount} ETB • ${r.playersCount || 1}/${r.maxPlayers || 2} ተጫዋች
                 ${r.expiresIn !== undefined ? `• <span class="waiting-countdown-badge" data-expires-at="${expAt}" style="color: #059669; font-weight: 700;">⏳ ${expSec}s</span>` : ''}
               </div>
             </div>
-            <button class="btn-primary" style="width: auto; padding: 6px 14px; font-size: 12px;" onclick="joinSekaRoom('${escapeHtml(r.roomId)}')">ግባ</button>
+            <button class="btn-primary" style="width: auto; padding: 6px 14px; font-size: 12px;" onclick="joinSekaRoom('${r.roomId}')">ግባ</button>
           </div>
         `;
       }
@@ -3315,14 +3263,14 @@ async function refreshDamaRoomsList() {
         return `
           <div class="room-list-item" style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
             <div>
-              <strong style="color: #065f46; font-size: 14px;">${escapeHtml(r.creatorName)}</strong>${modeBadge}
+              <strong style="color: #065f46; font-size: 14px;">${r.creatorName}</strong>${modeBadge}
               <div style="font-size: 12px; color: #475569; margin-top: 2px;">
                 ${r.stakeAmount} ETB • ${r.playersCount || 1}/2 ተጫዋች
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
               <span class="waiting-countdown-badge" data-expires-at="${expAt}" style="font-size: 12px; color: #059669; font-weight: 700; background: #ffffff; padding: 4px 10px; border-radius: 16px; border: 1px solid #a7f3d0;">⏳ ${expSec}s</span>
-              ${(r.playersCount || 1) <= 1 ? `<button type="button" style="width: auto; padding: 5px 10px; font-size: 12px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 10px; font-weight: 700; cursor: pointer;" onclick="cancelCreatedRoom('${escapeHtml(r.roomId)}')">❌ ሰርዝ</button>` : ''}
+              ${(r.playersCount || 1) <= 1 ? `<button type="button" style="width: auto; padding: 5px 10px; font-size: 12px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 10px; font-weight: 700; cursor: pointer;" onclick="cancelCreatedRoom('${r.roomId}')">❌ ሰርዝ</button>` : ''}
             </div>
           </div>
         `;
@@ -3330,13 +3278,13 @@ async function refreshDamaRoomsList() {
       return `
         <div class="room-list-item" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
           <div>
-            <strong style="color: #0f172a; font-size: 14px;">${escapeHtml(r.creatorName)}</strong>${modeBadge}
+            <strong style="color: #0f172a; font-size: 14px;">${r.creatorName}</strong>${modeBadge}
             <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
               ${r.stakeAmount} ETB • ${r.playersCount || 1}/2 ተጫዋች
               ${r.expiresIn !== undefined ? `• <span class="waiting-countdown-badge" data-expires-at="${expAt}" style="color: #059669; font-weight: 700;">⏳ ${expSec}s</span>` : ''}
             </div>
           </div>
-          <button class="btn-primary" style="width: auto; padding: 6px 14px; font-size: 12px;" onclick="joinDamaRoom('${escapeHtml(r.roomId)}')">ግባ</button>
+          <button class="btn-primary" style="width: auto; padding: 6px 14px; font-size: 12px;" onclick="joinDamaRoom('${r.roomId}')">ግባ</button>
         </div>
       `;
     }).join('');
@@ -6234,7 +6182,7 @@ function renderGame(state) {
         ? 'text-decoration: line-through; color: #f87171;'
         : (isTurn ? 'color: #fef08a; font-weight: 900; background: rgba(245, 158, 11, 0.2); padding: 2px 6px; border-radius: 6px;' : '');
       const statusText = o.eliminated ? '❌ ተሸንፏል' : `${isTurn ? '🔥 ተራ • ' : ''}${o.handCount ?? o.cardCount ?? 0} ካርታ`;
-      return `<span style="margin-right: 8px; ${style}">${escapeHtml(o.name)} (${statusText})</span>`;
+      return `<span style="margin-right: 8px; ${style}">${o.name} (${statusText})</span>`;
     }).join(' • ');
     const activeOpp = state.opponents.find(o => !o.eliminated && o.id === state.currentTurnPlayerId)
       || state.opponents.find(o => !o.eliminated)

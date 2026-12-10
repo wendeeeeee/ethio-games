@@ -41,109 +41,16 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 const server = http.createServer(app);
-
-const EXPLICIT_ALLOWED_ORIGINS = new Set(
-  String(process.env.ALLOWED_ORIGIN || '')
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean)
-);
-function isAllowedOrigin(origin, reqHost) {
-  if (!origin) return true;
-  if (EXPLICIT_ALLOWED_ORIGINS.has(origin)) return true;
-  try {
-    const u = new URL(origin);
-    if (reqHost && u.host === reqHost) return true;
-    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') return true;
-    if (u.hostname === 'web.telegram.org' || u.hostname.endsWith('.telegram.org')) return true;
-  } catch (e) { }
-  return false;
-}
-
 const io = new Server(server, {
-  allowRequest: (req, callback) => {
-    callback(null, isAllowedOrigin(req.headers.origin, req.headers.host));
-  }
+  cors: { origin: '*' }
 });
-
-const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || (() => {
-  console.warn('[SECURITY WARNING] SESSION_SECRET not set in env; generating ephemeral runtime secret.');
-  return crypto.randomBytes(32).toString('hex');
-})();
-
-function safeEqual(a, b) {
-  const sa = String(a || '');
-  const sb = String(b || '');
-  if (!sa || !sb) return false;
-  const ba = Buffer.from(sa, 'utf8');
-  const bb = Buffer.from(sb, 'utf8');
-  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
-}
-
-function signAuthToken(sub, role = 'user', ttlMs = 30 * 24 * 60 * 60 * 1000) {
-  const payload = { sub: String(sub), role, exp: Date.now() + ttlMs };
-  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
-  return `${encoded}.${sig}`;
-}
-
-function verifyAuthToken(token, expectedRole) {
-  if (!token || typeof token !== 'string') return null;
-  const dotIdx = token.indexOf('.');
-  if (dotIdx <= 0) return null;
-  const encoded = token.slice(0, dotIdx);
-  const sig = token.slice(dotIdx + 1);
-  if (!encoded || !sig) return null;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
-  if (!safeEqual(sig, expectedSig)) return null;
-  try {
-    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
-    if (!payload || !payload.sub || !Number.isFinite(payload.exp) || Date.now() > payload.exp) return null;
-    if (expectedRole && payload.role !== expectedRole) return null;
-    return payload;
-  } catch (e) {
-    return null;
-  }
-}
-
-function extractUserToken(req) {
-  const auth = req.headers && req.headers['authorization'];
-  if (auth && auth.startsWith('Bearer ')) return auth.slice(7).trim();
-  if (req.headers && req.headers['x-auth-token']) return String(req.headers['x-auth-token']).trim();
-  if (req.body && req.body.authToken) return String(req.body.authToken).trim();
-  if (req.query && req.query.authToken) return String(req.query.authToken).trim();
-  return '';
-}
-
-function requireUserAuth(req, res, expectedUserId) {
-  const tok = extractUserToken(req);
-  const payload = verifyAuthToken(tok, 'user');
-  if (!payload || (expectedUserId && payload.sub !== String(expectedUserId))) {
-    res.status(401).json({
-      success: false,
-      authRequired: true,
-      message: '🔐 እባክዎ መጀመሪያ ይግቡ (Session expired)'
-    });
-    return null;
-  }
-  return payload;
-}
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
-  if (req.secure) {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  }
   next();
 });
-app.use(cors((req, cb) => {
-  cb(null, {
-    origin: isAllowedOrigin(req.headers.origin, req.headers.host),
-    credentials: true
-  });
-}));
+app.use(cors());
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
@@ -177,20 +84,11 @@ setInterval(() => {
 
 function isSocketOwner(socket, room, userId) {
   if (!room || !userId) return false;
-  if (!room.isFreeBot && room.stakeAmount > 0 && socket.verifiedUserId !== userId) return false;
   const pInfo = socketPlayerMap.get(socket.id);
   if (pInfo && pInfo.userId && pInfo.userId !== userId) return false;
   const p = room.players && room.players.find(pl => pl && pl.id === userId);
   if (!p) return false;
-  if (p.socketId && p.socketId !== socket.id) {
-    const oldSock = io.sockets.sockets.get(p.socketId);
-    const canRebind = (!room.isFreeBot && socket.verifiedUserId === userId) || (!oldSock || !oldSock.connected);
-    if (!canRebind) return false;
-    p.socketId = socket.id;
-    if (room.creator && room.creator.id === userId) room.creator.socketId = socket.id;
-    if (room.joiner && room.joiner.id === userId) room.joiner.socketId = socket.id;
-    socket.join(room.roomId);
-  }
+  if (p.socketId && p.socketId !== socket.id) return false;
   return true;
 }
 
@@ -276,10 +174,9 @@ app.get('/api/config/supabase', (req, res) => {
   res.json({ url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY });
 });
 
-// REST API for Wallet (requires authenticated user token matching :userId)
+// REST API for Wallet (read-only; never auto-creates unregistered users)
 app.get('/api/wallet/:userId', async (req, res) => {
   const uid = req.params.userId;
-  if (!requireUserAuth(req, res, uid)) return;
   const wallet = (await walletManager.findRegisteredUser(uid)) || walletManager.peekWallet(uid) || {
     id: uid,
     name: '',
@@ -300,7 +197,6 @@ app.post('/api/wallet/deposit', rateLimit(15, 60000), async (req, res) => {
     return res.status(503).json({ success: false, maintenance: true, message: `${m.title} — ${m.message}` });
   }
   const { userId, amount, method, transactionId } = req.body;
-  if (!userId || !requireUserAuth(req, res, userId)) return;
   const num = Number(amount);
   if (!userId || !Number.isFinite(num) || !Number.isInteger(num) || num < 10 || num > 100000) {
     return res.status(400).json({ success: false, message: 'እባክዎ ትክክለኛ የገንዘብ መጠን ያስገቡ (ከ 10 እስከ 100,000 ETB ሙሉ ቁጥር)' });
@@ -372,7 +268,6 @@ app.post('/api/wallet/deposit', rateLimit(15, 60000), async (req, res) => {
 
 // Get user's deposit history
 app.get('/api/wallet/deposits/:userId', (req, res) => {
-  if (!requireUserAuth(req, res, req.params.userId)) return;
   try {
     const list = depositManager.getUserDeposits(req.params.userId);
     res.json({ success: true, deposits: list });
@@ -389,7 +284,6 @@ app.post('/api/wallet/withdraw', rateLimit(10, 60000), async (req, res) => {
     return res.status(503).json({ success: false, maintenance: true, message: `${m.title} — ${m.message}` });
   }
   const { userId, amount, method, accountNumber, accountName } = req.body;
-  if (!userId || !requireUserAuth(req, res, userId)) return;
   const num = Number(amount);
   if (!userId || !Number.isFinite(num) || !Number.isInteger(num) || num < MIN_WITHDRAW_ETB || num > 50000) {
     return res.status(400).json({
@@ -466,7 +360,6 @@ app.post('/api/wallet/withdraw', rateLimit(10, 60000), async (req, res) => {
 
 // Get user's withdraw history
 app.get('/api/wallet/withdrawals/:userId', async (req, res) => {
-  if (!requireUserAuth(req, res, req.params.userId)) return;
   try {
     await withdrawManager.refreshFromSupabase();
     const list = withdrawManager.getUserWithdrawals(req.params.userId);
@@ -476,32 +369,21 @@ app.get('/api/wallet/withdrawals/:userId', async (req, res) => {
   }
 });
 
-const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || '').trim();
-const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
-if (!ADMIN_USERNAME || !ADMIN_PASSWORD) {
-  console.warn('[SECURITY WARNING] ADMIN_USERNAME or ADMIN_PASSWORD not set in env.');
-}
-
-// Helper: check signed admin token
+// Helper: check admin auth
 function isAdminAuthorized(key) {
-  return !!verifyAuthToken(String(key || ''), 'admin');
+  return key === 'wende3428@D' || key === 'wende3428' || key === 'ethio-games-admin-2024';
 }
 
-// Admin: Login endpoint (validates username & password against env and issues signed token)
+// Admin: Login endpoint (validates username & password)
 app.post('/api/admin/login', rateLimit(10, 60000), (req, res) => {
-  const { username, password } = req.body || {};
+  const { username, password } = req.body;
   const u = (username || '').trim();
   const p = (password || '').trim();
   if (
-    ADMIN_USERNAME && ADMIN_PASSWORD &&
-    safeEqual(u, ADMIN_USERNAME) &&
-    safeEqual(p, ADMIN_PASSWORD)
+    u === 'wondewossenbefikaduabebe' &&
+    (p === 'wende3428@D' || p === 'wende3428')
   ) {
-    return res.json({
-      success: true,
-      adminKey: signAuthToken(u, 'admin', 12 * 60 * 60 * 1000),
-      username: u
-    });
+    return res.json({ success: true, adminKey: 'wende3428@D', username: u });
   }
   return res.status(401).json({ success: false, message: 'Invalid admin username or password' });
 });
@@ -732,30 +614,24 @@ app.get('/api/admin/users', async (req, res) => {
   }
 });
 
-const REVENUE_AUTH_EMAIL = (process.env.REVENUE_AUTH_EMAIL || '').trim().toLowerCase();
-const REVENUE_AUTH_PASS = (process.env.REVENUE_AUTH_PASS || '').trim();
-if (!REVENUE_AUTH_EMAIL || !REVENUE_AUTH_PASS) {
-  console.warn('[SECURITY WARNING] REVENUE_AUTH_EMAIL or REVENUE_AUTH_PASS not set in env.');
-}
+const REVENUE_AUTH_EMAIL = 'wendebiruk02@gmail.com';
+const REVENUE_AUTH_PASS = 'wende3428';
+const REVENUE_SESSION_KEY = 'rev_wendebiruk02_wende3428_ok';
 
 function isRevenueAuthorized(key) {
-  return !!verifyAuthToken(String(key || ''), 'revenue');
+  return key === REVENUE_SESSION_KEY;
 }
 
 // Revenue Panel: Dedicated separate login inside Admin (rate-limited)
 app.post('/api/admin/revenue/login', rateLimit(10, 60000), (req, res) => {
   const { adminKey, email, password } = req.body || {};
-  const headerAdminKey = req.headers && req.headers['x-admin-key'];
-  if (!isAdminAuthorized(adminKey || headerAdminKey)) {
+  if (!isAdminAuthorized(adminKey)) {
     return res.status(403).json({ success: false, message: 'Unauthorized' });
   }
   const e = String(email || '').trim().toLowerCase();
   const p = String(password || '').trim();
-  if (REVENUE_AUTH_EMAIL && REVENUE_AUTH_PASS && safeEqual(e, REVENUE_AUTH_EMAIL) && safeEqual(p, REVENUE_AUTH_PASS)) {
-    return res.json({
-      success: true,
-      revenueKey: signAuthToken(e, 'revenue', 2 * 60 * 60 * 1000)
-    });
+  if (e === REVENUE_AUTH_EMAIL && p === REVENUE_AUTH_PASS) {
+    return res.json({ success: true, revenueKey: REVENUE_SESSION_KEY });
   }
   return res.status(401).json({ success: false, message: 'የተሳሳተ Email ወይም Password ነው! እባክዎ እንደገና ይሞክሩ።' });
 });
@@ -997,19 +873,15 @@ app.get('/favicon.ico', (req, res) => res.status(204).end());
 
 // REST API for User Registration & Profile
 app.post('/api/user/register', rateLimit(10, 60000), async (req, res) => {
-  const { name, phone, password } = req.body || {};
-  const cleanPass = String(password || '').trim();
-  if (cleanPass.length < 4) {
-    return res.status(400).json({ success: false, message: 'የይለፍ ቃል ቢያንስ 4 ፊደል ወይም ቁጥር መሆን አለበት' });
-  }
+  const { userId, name, phone, password } = req.body;
   try {
     const wallet = await walletManager.registerUser({
       name,
       phone,
-      password: cleanPass
+      password: password || '1234',
+      userId
     });
-    const token = signAuthToken(wallet.id, 'user');
-    res.json({ success: true, wallet, token });
+    res.json({ success: true, wallet });
   } catch (err) {
     console.error('[User Register Error]:', err.message);
     res.status(400).json({ success: false, message: err.message });
@@ -1018,24 +890,22 @@ app.post('/api/user/register', rateLimit(10, 60000), async (req, res) => {
 
 // REST API for User Login (also supports Admin username/password redirect)
 app.post('/api/user/login', rateLimit(15, 60000), async (req, res) => {
-  const { phone, password } = req.body || {};
+  const { phone, password } = req.body;
   const u = (phone || '').trim();
   const p = (password || '').trim();
-  if (ADMIN_USERNAME && ADMIN_PASSWORD && safeEqual(u, ADMIN_USERNAME) && safeEqual(p, ADMIN_PASSWORD)) {
+  if (u === 'wondewossenbefikaduabebe' && (p === 'wende3428@D' || p === 'wende3428')) {
     return res.json({
       success: true,
       isAdmin: true,
-      adminKey: signAuthToken(u, 'admin', 12 * 60 * 60 * 1000),
+      adminKey: 'wende3428@D',
       redirectTo: '/admin.html'
     });
   }
   try {
     const wallet = await walletManager.loginUser({ phone, password });
-    const token = signAuthToken(wallet.id, 'user');
     res.json({
       success: true,
       wallet,
-      token,
       user: { id: wallet.id, name: wallet.name, phone: wallet.phone, balance: wallet.balance }
     });
   } catch (err) {
@@ -1264,12 +1134,7 @@ function startTelegramBotPolling() {
   })();
 }
 
-const TELEGRAM_WEBHOOK_SECRET = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
 app.post('/api/telegram/webhook', async (req, res) => {
-  const headerSecret = req.headers && req.headers['x-telegram-bot-api-secret-token'];
-  if (!TELEGRAM_WEBHOOK_SECRET || !safeEqual(headerSecret, TELEGRAM_WEBHOOK_SECRET)) {
-    return res.status(403).json({ ok: false });
-  }
   try {
     await handleTelegramUpdate(req.body);
   } catch (e) { }
@@ -1418,7 +1283,6 @@ app.post('/api/auth/forgot-password/verify', rateLimit(8, 60000), async (req, re
 });
 
 app.get('/api/user/profile/:userId', async (req, res) => {
-  if (!requireUserAuth(req, res, req.params.userId)) return;
   const wallet = await walletManager.getWalletAsync(req.params.userId);
   res.json({ success: true, wallet });
 });
@@ -1925,98 +1789,36 @@ io.on('connection', (socket) => {
   socket.emit('maintenance_status', getMaintenancePayload());
   socket.emit('online_players_updated', getOnlinePlayersData());
 
-  const initialTok = socket.handshake && socket.handshake.auth && socket.handshake.auth.token;
-  if (initialTok) {
-    const initialPayload = verifyAuthToken(initialTok, 'user');
-    if (initialPayload && initialPayload.sub) {
-      socket.verifiedUserId = initialPayload.sub;
-      socket.authToken = initialTok;
-      // Immediately bind socket to any active room before async DB calls finish
-      socketPlayerMap.set(socket.id, { userId: initialPayload.sub, name: '', phone: '' });
-      rebindUserSocketsInRooms(initialPayload.sub, socket);
-    }
-  }
-
-  function verifyRealMoneySocketUser(payloadUserId, payloadToken) {
-    if (!payloadUserId) return false;
-    const tok = payloadToken || socket.authToken || (socket.handshake && socket.handshake.auth && socket.handshake.auth.token) || '';
-    if (tok) {
-      const verified = verifyAuthToken(tok, 'user');
-      if (verified && verified.sub) {
-        socket.verifiedUserId = verified.sub;
-        socket.authToken = tok;
-      }
-    }
-    if (!socket.verifiedUserId || socket.verifiedUserId !== String(payloadUserId)) {
-      socket.emit('auth_required', {
-        message: '🔐 ለደህንነት ሲባል እባክዎ የይለፍ ቃልዎን አስገብተው እንደገና ይግቡ።'
-      });
-      return false;
-    }
-    return true;
-  }
-
-  // Join Lobby / Check Registered Player (requires valid auth token for registered accounts)
-  socket.on('register_user', async ({ userId, name, phone, authToken } = {}) => {
+  // Join Lobby / Check Registered Player (never auto-creates unauthenticated users)
+  socket.on('register_user', async ({ userId, name, phone }) => {
     const prev = socketPlayerMap.get(socket.id) || {};
-    const tok = authToken || socket.authToken || (socket.handshake && socket.handshake.auth && socket.handshake.auth.token) || '';
-    if (tok) {
-      const verified = verifyAuthToken(tok, 'user');
-      if (verified && verified.sub) {
-        socket.verifiedUserId = verified.sub;
-        socket.authToken = tok;
-      }
-    }
-    // Immediately rebind verified socket synchronously so opponent moves during async DB lookup aren't missed
-    if (userId && socket.verifiedUserId === userId) {
-      socketPlayerMap.set(socket.id, {
-        ...prev,
-        userId,
-        name: name || prev.name || '',
-        phone: phone || prev.phone || ''
-      });
-      rebindUserSocketsInRooms(userId, socket);
-    }
     const wallet = await walletManager.findRegisteredUser(userId, phone);
+    socketPlayerMap.set(socket.id, {
+      ...prev,
+      userId,
+      name: (wallet && wallet.name) || name || prev.name || '',
+      phone: (wallet && wallet.phone) || phone || prev.phone || ''
+    });
+    rebindUserSocketsInRooms(userId, socket);
     if (wallet) {
-      if (socket.verifiedUserId !== wallet.id) {
-        socket.emit('auth_required', {
-          message: '🔐 ለደህንነት ሲባል እባክዎ የይለፍ ቃልዎን አስገብተው እንደገና ይግቡ።'
-        });
-        return;
-      }
-      socketPlayerMap.set(socket.id, {
-        ...prev,
-        userId: wallet.id,
-        name: wallet.name || name || prev.name || '',
-        phone: wallet.phone || phone || prev.phone || ''
-      });
-      rebindUserSocketsInRooms(wallet.id, socket);
       socket.emit('wallet_update', wallet);
     } else {
-      socketPlayerMap.set(socket.id, {
-        ...prev,
-        userId,
-        name: name || prev.name || '',
-        phone: ''
-      });
       socket.emit('user_not_registered');
     }
     broadcastOnlinePlayers();
   });
 
   // Update Profile
-  socket.on('update_profile', async ({ userId, name, phone, authToken } = {}) => {
-    if (!verifyRealMoneySocketUser(userId, authToken)) return;
+  socket.on('update_profile', async ({ userId, name, phone }) => {
     socketPlayerMap.set(socket.id, { userId, name, phone });
     const wallet = await walletManager.updateProfileAsync(userId, { name, phone });
     socket.emit('wallet_update', wallet);
   });
 
   // Create Table
-  socket.on('create_room', async ({ userId, name, stakeAmount, maxPlayers, jokerDouble, dubeDouble, authToken } = {}) => {
+  socket.on('create_room', async ({ userId, name, stakeAmount, maxPlayers, jokerDouble, dubeDouble }) => {
     if (rejectIfMaintenance(socket)) return;
-    if (!verifyRealMoneySocketUser(userId, authToken)) return;
+    if (!userId) return;
     const userKey = String(userId);
     if (_creatingRoomUsers.has(userKey)) {
       return socket.emit('error_msg', '⏳ ጨዋታ በመፍጠር ላይ ነዎት፤ ትንሽ ይጠብቁ...');
@@ -2179,9 +1981,9 @@ io.on('connection', (socket) => {
   }
 
   // Join Table
-  socket.on('join_room', async ({ roomId, userId, name, authToken } = {}) => {
+  socket.on('join_room', async ({ roomId, userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
-    if (!verifyRealMoneySocketUser(userId, authToken)) return;
+    if (!userId) return;
     const room = rooms.get(roomId);
     if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Room expired or not found');
     const userKey = String(userId);
@@ -2279,13 +2081,8 @@ io.on('connection', (socket) => {
   });
 
   // Play Against AI Bot (Single Player mode for instant testing)
-  socket.on('play_vs_bot', ({ userId, name } = {}) => {
+  socket.on('play_vs_bot', ({ userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
-    if (!userId) return;
-    const regW = walletManager.peekWallet(userId);
-    if (regW && regW.phone && socket.verifiedUserId !== userId) {
-      return socket.emit('auth_required', { message: '🔐 ለደህንነት ሲባል እባክዎ የይለፍ ቃልዎን አስገብተው እንደገና ይግቡ።' });
-    }
     cleanupUserFreeBotGames(userId, socket);
     removeUserAsJoinerFromWaitingRooms(userId);
     const roomId = `bot_room_${Math.floor(1000 + Math.random() * 9000)}`;
@@ -2471,9 +2268,9 @@ io.on('connection', (socket) => {
   // ==========================================
 
   // Create Seka Table
-  socket.on('create_seka_room', async ({ userId, name, stakeAmount, maxPlayers, jokerDouble, authToken } = {}) => {
+  socket.on('create_seka_room', async ({ userId, name, stakeAmount, maxPlayers, jokerDouble }) => {
     if (rejectIfMaintenance(socket)) return;
-    if (!verifyRealMoneySocketUser(userId, authToken)) return;
+    if (!userId) return;
     const userKey = String(userId);
     if (_creatingRoomUsers.has(userKey)) {
       return socket.emit('error_msg', '⏳ ጨዋታ በመፍጠር ላይ ነዎት፤ ትንሽ ይጠብቁ...');
@@ -2558,9 +2355,9 @@ io.on('connection', (socket) => {
   });
 
   // Join Seka Table
-  socket.on('join_seka_room', async ({ roomId, userId, name, authToken } = {}) => {
+  socket.on('join_seka_room', async ({ roomId, userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
-    if (!verifyRealMoneySocketUser(userId, authToken)) return;
+    if (!userId) return;
     const room = sekaRooms.get(roomId);
     if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Seka room expired or not found');
     const userKey = String(userId);
@@ -2633,13 +2430,8 @@ io.on('connection', (socket) => {
   });
 
   // Play Seka against AI Bot (Free Practice - no balance deducted or added)
-  socket.on('play_seka_bot', ({ userId, name } = {}) => {
+  socket.on('play_seka_bot', ({ userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
-    if (!userId) return;
-    const regW = walletManager.peekWallet(userId);
-    if (regW && regW.phone && socket.verifiedUserId !== userId) {
-      return socket.emit('auth_required', { message: '🔐 ለደህንነት ሲባል እባክዎ የይለፍ ቃልዎን አስገብተው እንደገና ይግቡ።' });
-    }
     cleanupUserFreeBotGames(userId, socket);
     removeUserAsJoinerFromWaitingRooms(userId);
     const roomId = `seka_bot_${Math.floor(1000 + Math.random() * 9000)}`;
@@ -2711,9 +2503,9 @@ io.on('connection', (socket) => {
   // ==========================================
 
   // Create Dama Table
-  socket.on('create_dama_room', async ({ userId, name, stakeAmount, damaMode, authToken } = {}) => {
+  socket.on('create_dama_room', async ({ userId, name, stakeAmount, damaMode }) => {
     if (rejectIfMaintenance(socket)) return;
-    if (!verifyRealMoneySocketUser(userId, authToken)) return;
+    if (!userId) return;
     const userKey = String(userId);
     if (_creatingRoomUsers.has(userKey)) {
       return socket.emit('error_msg', '⏳ ጨዋታ በመፍጠር ላይ ነዎት፤ ትንሽ ይጠብቁ...');
@@ -2788,9 +2580,9 @@ io.on('connection', (socket) => {
   });
 
   // Join Dama Table
-  socket.on('join_dama_room', async ({ roomId, userId, name, authToken } = {}) => {
+  socket.on('join_dama_room', async ({ roomId, userId, name }) => {
     if (rejectIfMaintenance(socket)) return;
-    if (!verifyRealMoneySocketUser(userId, authToken)) return;
+    if (!userId) return;
     const room = damaRooms.get(roomId);
     if (!room || room.status !== 'WAITING') return socket.emit('error_msg', 'Dama room expired or not found');
     const userKey = String(userId);
@@ -2858,13 +2650,8 @@ io.on('connection', (socket) => {
   });
 
   // Play Dama against AI Bot (Free Practice)
-  socket.on('play_dama_bot', ({ userId, name, damaMode } = {}) => {
+  socket.on('play_dama_bot', ({ userId, name, damaMode }) => {
     if (rejectIfMaintenance(socket)) return;
-    if (!userId) return;
-    const regW = walletManager.peekWallet(userId);
-    if (regW && regW.phone && socket.verifiedUserId !== userId) {
-      return socket.emit('auth_required', { message: '🔐 ለደህንነት ሲባል እባክዎ የይለፍ ቃልዎን አስገብተው እንደገና ይግቡ።' });
-    }
     cleanupUserFreeBotGames(userId, socket);
     removeUserAsJoinerFromWaitingRooms(userId);
     const roomId = `dama_bot_${Math.floor(1000 + Math.random() * 9000)}`;
@@ -2953,8 +2740,7 @@ io.on('connection', (socket) => {
   });
 
   // Player returns to table within 1-minute window
-  socket.on('return_to_seka_table', ({ roomId, userId, authToken } = {}) => {
-    if (!verifyRealMoneySocketUser(userId, authToken)) return;
+  socket.on('return_to_seka_table', ({ roomId, userId }) => {
     const dRoom = damaRooms.get(roomId);
     if (dRoom) {
       const p = dRoom.players && dRoom.players.find(pl => pl && pl.id === userId);
@@ -3026,45 +2812,8 @@ io.on('connection', (socket) => {
     return true;
   }
 
-  socket.on('sync_game_state', ({ roomId, userId, authToken } = {}) => {
+  socket.on('reconnect_active_game', ({ roomId, userId }) => {
     if (!userId) return;
-    if (authToken) {
-      const v = verifyAuthToken(authToken, 'user');
-      if (v && v.sub) {
-        socket.verifiedUserId = v.sub;
-        socket.authToken = authToken;
-      }
-    }
-    const findTargetRoom = (roomMap) => {
-      if (roomId && roomMap.has(roomId)) {
-        const r = roomMap.get(roomId);
-        if (r && r.players && r.players.some(p => p && p.id === userId)) return r;
-      }
-      for (const r of roomMap.values()) {
-        if (r && !r.isFreeBot && r.status !== 'EXPIRED' && r.status !== 'FINISHED' && r.players && r.players.some(p => p && p.id === userId)) {
-          return r;
-        }
-      }
-      return null;
-    };
-    const syncEntry = [
-      { room: findTargetRoom(damaRooms), ev: 'dama_game_state', getState: (r) => r.getPublicState(userId) },
-      { room: findTargetRoom(sekaRooms), ev: 'seka_game_state', getState: (r) => r.getPublicState(userId) },
-      { room: findTargetRoom(rooms), ev: 'game_state', getState: (r) => r.getClientState(userId) }
-    ].find(item => !!item.room);
-    if (!syncEntry) return;
-    const targetRoom = syncEntry.room;
-    if (!targetRoom.isFreeBot && targetRoom.stakeAmount > 0 && socket.verifiedUserId !== userId) return;
-    const pObj = targetRoom.players && targetRoom.players.find(p => p && p.id === userId);
-    if (pObj) pObj.socketId = socket.id;
-    if (targetRoom.creator && targetRoom.creator.id === userId) targetRoom.creator.socketId = socket.id;
-    if (targetRoom.joiner && targetRoom.joiner.id === userId) targetRoom.joiner.socketId = socket.id;
-    socket.join(targetRoom.roomId);
-    socket.emit(syncEntry.ev, syncEntry.getState(targetRoom));
-  });
-
-  socket.on('reconnect_active_game', ({ roomId, userId, authToken } = {}) => {
-    if (!verifyRealMoneySocketUser(userId, authToken)) return;
     if (roomId) {
       if (tryReconnectIntoRoom(damaRooms.get(roomId), roomId, userId, 'DAMA', 'dama_reconnect_success', 'dama_game_state', broadcastDamaRoomUpdate)) return;
       if (tryReconnectIntoRoom(sekaRooms.get(roomId), roomId, userId, 'SEKA', 'seka_reconnect_success', 'seka_game_state', broadcastSekaRoomUpdate)) return;
@@ -3298,31 +3047,14 @@ function attachConquerRoomCallbacks(room) {
   };
 }
 
-function emitRoomStateToPlayers(room, eventName, buildState) {
-  const players = room.players || [room.creator, room.joiner].filter(Boolean);
-  for (const p of players) {
-    if (!p || p.isBot || !p.id || String(p.id).startsWith('bot_')) continue;
-    let targetSock = p.socketId ? io.sockets.sockets.get(p.socketId) : null;
-    if (!targetSock || !targetSock.connected) {
-      const liveSock = findLiveSocketForUser(p.id);
-      if (liveSock) {
-        p.socketId = liveSock.id;
-        if (room.creator && room.creator.id === p.id) room.creator.socketId = liveSock.id;
-        if (room.joiner && room.joiner.id === p.id) room.joiner.socketId = liveSock.id;
-        liveSock.join(room.roomId);
-        targetSock = liveSock;
-      }
-    }
-    if (targetSock && targetSock.connected) {
-      targetSock.emit(eventName, buildState(p.id));
-    }
-  }
-}
-
 // Broadcast room state individually to players (hiding opponent's cards)
 function broadcastRoomUpdate(room) {
   const players = room.players || [room.creator, room.joiner].filter(Boolean);
-  emitRoomStateToPlayers(room, 'game_state', (pid) => room.getClientState(pid));
+  for (const p of players) {
+    if (p && p.socketId) {
+      io.to(p.socketId).emit('game_state', room.getClientState(p.id));
+    }
+  }
   if (room.status === 'FINISHED') {
     if (!room.isFreeBot && room.stakeAmount > 0) {
       recordRecentWinner(room, 'CONQUER');
@@ -3343,7 +3075,11 @@ function broadcastRoomUpdate(room) {
 
 function broadcastSekaRoomUpdate(room) {
   const players = room.players || [room.creator, room.joiner].filter(Boolean);
-  emitRoomStateToPlayers(room, 'seka_game_state', (pid) => room.getPublicState(pid));
+  for (const p of players) {
+    if (p && p.socketId) {
+      io.to(p.socketId).emit('seka_game_state', room.getPublicState(p.id));
+    }
+  }
   if (room.status === 'FINISHED') {
     if (!room.isFreeBot && room.stakeAmount > 0) {
       recordRecentWinner(room, 'SEKA');
@@ -3426,7 +3162,11 @@ function attachDamaRoomCallbacks(room) {
 
 function broadcastDamaRoomUpdate(room) {
   const players = room.players || [room.creator, room.joiner].filter(Boolean);
-  emitRoomStateToPlayers(room, 'dama_game_state', (pid) => room.getPublicState(pid));
+  for (const p of players) {
+    if (p && p.socketId) {
+      io.to(p.socketId).emit('dama_game_state', room.getPublicState(p.id));
+    }
+  }
   if (room.status === 'FINISHED') {
     if (!room.isFreeBot && room.stakeAmount > 0) {
       recordRecentWinner(room, 'DAMA');
