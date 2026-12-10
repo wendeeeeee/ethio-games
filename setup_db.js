@@ -1,11 +1,9 @@
-const { createClient } = require('@supabase/supabase-js');
+const { supabase } = require('./engine/supabaseClient');
 
-const SUPABASE_URL = 'https://ujxkeexvkejaryjmyqdz.supabase.co';
-const SERVICE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVqeGtlZXh2a2VqYXJ5am15cWR6Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NTIyMTYxMCwiZXhwIjoyMTEwNzk3NjEwfQ.iNS0BLc4GTUEBvSdujEXAWh6xMaKWvkZHFSuy6SB81A';
-
-const supabase = createClient(SUPABASE_URL, SERVICE_KEY, {
-  db: { schema: 'public' }
-});
+if (!process.env.SUPABASE_SERVICE_KEY || !process.env.SUPABASE_URL) {
+  console.error('❌ SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in .env or environment.');
+  process.exit(1);
+}
 
 const statements = [
   // Create users table

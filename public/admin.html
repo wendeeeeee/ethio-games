@@ -792,6 +792,12 @@
   <script>
     let adminKey = localStorage.getItem('conquer_admin_key') || '';
     let revenueKey = sessionStorage.getItem('conquer_revenue_key') || '';
+    function adminHeaders(extra = {}) {
+      const h = { ...extra };
+      if (adminKey) h['x-admin-key'] = adminKey;
+      if (revenueKey) h['x-revenue-key'] = revenueKey;
+      return h;
+    }
     let currentTab = 'pending';
     let depositsData = [];
     let depositsPage = 1;
@@ -933,7 +939,9 @@
 
     async function verifyKey(key) {
       try {
-        const res = await fetch(`/api/admin/deposits/pending?adminKey=${encodeURIComponent(key)}`);
+        const res = await fetch('/api/admin/deposits/pending', {
+          headers: { 'x-admin-key': key }
+        });
         if (res.ok) {
           adminKey = key;
           localStorage.setItem('conquer_admin_key', adminKey);
@@ -1098,7 +1106,7 @@
         return;
       }
       try {
-        const res = await fetch(`/api/admin/revenue?adminKey=${encodeURIComponent(adminKey)}&revenueKey=${encodeURIComponent(revenueKey)}`);
+        const res = await fetch('/api/admin/revenue', { headers: adminHeaders() });
         const data = await res.json().catch(() => ({}));
         if (res.status === 401 || res.status === 403 || (data && data.revenueAuthRequired)) {
           revenueKey = '';
@@ -1174,7 +1182,7 @@
     async function loadLivePlayers() {
       if (!adminKey) return;
       try {
-        const res = await fetch(`/api/admin/live-players?adminKey=${encodeURIComponent(adminKey)}`);
+        const res = await fetch('/api/admin/live-players', { headers: adminHeaders() });
         const data = await res.json();
         if (data && data.success) {
           renderLivePlayers(data);
@@ -1289,7 +1297,7 @@
     async function loadUsers() {
       if (!adminKey) return;
       try {
-        const res = await fetch(`/api/admin/users?adminKey=${encodeURIComponent(adminKey)}`);
+        const res = await fetch('/api/admin/users', { headers: adminHeaders() });
         const data = await res.json();
         if (data.success && Array.isArray(data.users)) {
           usersData = data.users;
@@ -1431,8 +1439,7 @@
     async function loadDeposits() {
       if (!adminKey) return;
       try {
-        const url = `/api/admin/deposits/all?adminKey=${encodeURIComponent(adminKey)}`;
-        const res = await fetch(url);
+        const res = await fetch('/api/admin/deposits/all', { headers: adminHeaders() });
         const data = await res.json();
         if (data && data.deposits) {
           depositsData = data.deposits;
@@ -1764,7 +1771,7 @@
     async function loadWithdrawals() {
       if (!adminKey) return;
       try {
-        const res = await fetch(`/api/admin/withdrawals/all?adminKey=${encodeURIComponent(adminKey)}`);
+        const res = await fetch('/api/admin/withdrawals/all', { headers: adminHeaders() });
         const data = await res.json();
         if (data && data.success) {
           withdrawalsData = data.withdrawals || [];
@@ -1982,7 +1989,7 @@
     async function loadMaintenanceStatus() {
       if (!adminKey) return;
       try {
-        const res = await fetch(`/api/admin/maintenance?adminKey=${encodeURIComponent(adminKey)}`);
+        const res = await fetch('/api/admin/maintenance', { headers: adminHeaders() });
         const data = await res.json();
         if (data && data.success) renderMaintenanceUI(data);
       } catch (e) { }
