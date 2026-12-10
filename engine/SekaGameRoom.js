@@ -122,6 +122,7 @@ class SekaGameRoom {
       const payout = (!this.isFreeBot && this.stakeAmount > 0)
         ? walletManager.payoutWinner(this.roomId, winner.id)
         : null;
+      this.lastPayout = payout;
       this.log(`🏆 ${logMsg} ${winner.name} አሸነፈ!`);
       this.clearAllTimers();
       return { gameFinished: true, winner };
@@ -542,6 +543,7 @@ class SekaGameRoom {
     this.clearAllTimers();
 
     const payout = walletManager.payoutWinner(this.roomId, this.winner.id, { isDouble });
+    this.lastPayout = payout;
     const paidPot = payout && payout.effectivePot ? payout.effectivePot : this.pot;
 
     this.log(

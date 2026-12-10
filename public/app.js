@@ -1660,7 +1660,7 @@ function renderRecentWinners(list) {
     if (!items || items.length === 0) return '<div style="color: #64748b; font-size: 13px;">እስካሁን ያሸነፈ የለም</div>';
     return items.slice(0, 8).map(w => `
       <div style="display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; margin-bottom: 6px;">
-        <span style="font-weight: 700; color: #0f172a;">🏆 ${w.winnerName}</span>
+        <span style="font-weight: 700; color: #0f172a;">🏆 ${w.winnerName}${w.isDouble ? ' <span style="display:inline-block;margin-left:4px;padding:1px 6px;font-size:11px;font-weight:800;border-radius:999px;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;">🔥 2×</span>' : ''}</span>
         <span style="font-weight: 800; color: #059669;">+${(Number(w.netWin) || 0).toLocaleString()} ETB</span>
       </div>
     `).join('');

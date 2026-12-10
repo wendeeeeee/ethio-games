@@ -1391,10 +1391,14 @@ function recordRecentWinner(room, gameType) {
   const winnerName = (room.winner && typeof room.winner === 'object' && room.winner.name)
     ? room.winner.name
     : (wObj ? wObj.name : 'ተጫዋች');
-  const pot = Number(room.pot) || 0;
-  const stake = Number(room.stakeAmount) || 0;
-  const rake = Math.floor(Math.max(0, pot - stake) * 0.13);
-  const netWin = pot - rake;
+  const p = room.lastPayout;
+  const isDouble = p ? !!p.isDouble : !!room.doubleWin;
+  const basePot = Number(room.pot) || 0;
+  const baseStake = Number(room.stakeAmount) || 0;
+  const pot = p && Number.isFinite(p.effectivePot) ? Number(p.effectivePot) : (isDouble ? basePot * 2 : basePot);
+  const stake = isDouble ? baseStake * 2 : baseStake;
+  const rake = p && Number.isFinite(p.rake) ? Number(p.rake) : Math.floor(Math.max(0, pot - stake) * 0.13);
+  const netWin = p && Number.isFinite(p.netWin) ? Number(p.netWin) : (pot - rake);
   recentWinners.unshift({
     roomId: room.roomId,
     gameType,
@@ -1402,6 +1406,7 @@ function recordRecentWinner(room, gameType) {
     netWin,
     pot,
     stake,
+    isDouble,
     wonAt: Date.now()
   });
   if (recentWinners.length > 15) recentWinners.pop();

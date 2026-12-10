@@ -274,6 +274,7 @@ class GameRoom {
       const payout = (!this.isFreeBot && this.stakeAmount > 0)
         ? walletManager.payoutWinner(this.roomId, winner.id)
         : null;
+      this.lastPayout = payout;
       this.log(`🏆 ${logMsg} ${winner.name} አሸናፊ ሆኗል!`);
       this.resetPoke();
       this.clearAllTimers();
@@ -622,6 +623,7 @@ class GameRoom {
       this.log(`🏆 ${this.winReason}`);
 
       const payout = walletManager.payoutWinner(this.roomId, playerId, { isDouble });
+      this.lastPayout = payout;
       this.clearAllTimers();
       return { success: true, isWin: true, isDouble, winner: playerId, payout };
     }
@@ -694,6 +696,7 @@ class GameRoom {
       this.log(`🏆 ${this.winReason}`);
 
       const payout = walletManager.payoutWinner(this.roomId, playerId, { isDouble });
+      this.lastPayout = payout;
       this.clearAllTimers();
       return { success: true, isWin: true, isDube: !!dubeResult, isDouble, winner: playerId, payout };
     }
