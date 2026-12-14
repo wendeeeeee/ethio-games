@@ -9,9 +9,35 @@ const { supabase } = require('./supabaseClient');
 const USERS_FILE = path.join(__dirname, '..', 'data', 'users.json');
 const REVENUE_FILE = path.join(__dirname, '..', 'data', 'revenue.json');
 
+const SCRYPT_KEYLEN = 64;
 function hashPassword(password) {
   if (!password) return '';
-  return crypto.createHash('sha256').update(password + '_conquer_salt_2024').digest('hex');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, SCRYPT_KEYLEN).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (!password || !storedHash) return false;
+  const s = String(storedHash);
+  if (s.startsWith('scrypt$')) {
+    const parts = s.split('$');
+    if (parts.length !== 3) return false;
+    const [, salt, hex] = parts;
+    if (!salt || !hex) return false;
+    try {
+      const derived = crypto.scryptSync(String(password), salt, SCRYPT_KEYLEN);
+      const expected = Buffer.from(hex, 'hex');
+      if (derived.length !== expected.length) return false;
+      return crypto.timingSafeEqual(derived, expected);
+    } catch (e) {
+      return false;
+    }
+  }
+  const legacy = crypto.createHash('sha256').update(String(password) + '_conquer_salt_2024').digest('hex');
+  const a = Buffer.from(legacy, 'utf8');
+  const b = Buffer.from(s, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 class WalletManager {
@@ -136,7 +162,7 @@ class WalletManager {
       if (e.message && e.message.includes('ቀድሞ ተመዝግቧል')) throw e;
     }
 
-    const newId = userId || ('user_' + Date.now() + '_' + Math.floor(100 + Math.random() * 900));
+    const newId = 'user_' + crypto.randomUUID().slice(0, 12);
     const passHash = hashPassword(password);
     const userRecord = {
       id: newId,
@@ -217,7 +243,6 @@ class WalletManager {
     if (!cleanPhone) throw new Error('እባክዎ ስልክ ቁጥር ያስገቡ');
     if (!password) throw new Error('እባክዎ የይለፍ ቃል ያስገቡ');
 
-    const passHash = hashPassword(password);
     const norm = this._normPhone(cleanPhone);
 
     // 1. Check Supabase first so balances and deleted accounts are always authoritative
@@ -258,7 +283,7 @@ class WalletManager {
           id: remote.id,
           name: remote.name,
           phone: remote.phone,
-          passwordHash: remote.password_hash || (localRec && localRec.passwordHash) || passHash,
+          passwordHash: remote.password_hash || (localRec && localRec.passwordHash) || '',
           balance: keepLiveBalance ? liveExisting.balance : Number(remote.balance ?? 0),
           locked: keepLiveBalance ? liveExisting.locked : Number(remote.locked ?? 0),
           createdAt: remote.created_at
@@ -287,13 +312,19 @@ class WalletManager {
       throw new Error('በዚህ ስልክ ቁጥር የተመዘገበ አካውንት የለም! እባክዎ ይመዝገቡ (Sign Up)');
     }
 
-    // Verify password or set it if first-time login for an existing user
+    // Verify stored password hash (never accept empty passwordHash fallback)
     if (!user.passwordHash) {
-      user.passwordHash = passHash;
-      this._saveUsersToFile();
-      supabase.from('users').update({ password_hash: passHash }).eq('id', user.id).then(() => { }).catch(() => { });
-    } else if (user.passwordHash !== passHash) {
+      throw new Error('⚠️ የይለፍ ቃል ስላልተዘጋጀ እባክዎ «🔑 የይለፍ ቃል ረሳሁ» በመንካት አዲስ የይለፍ ቃል ያዘጋጁ!');
+    }
+    if (!verifyPassword(password, user.passwordHash)) {
       throw new Error('የተሳሳተ የይለፍ ቃል (Incorrect password)! እባክዎ እንደገና ይሞክሩ');
+    }
+    // Upgrade legacy SHA-256 hashes seamlessly to salted scrypt on login
+    if (!String(user.passwordHash).startsWith('scrypt$')) {
+      const upgraded = hashPassword(password);
+      user.passwordHash = upgraded;
+      this._saveUsersToFile();
+      supabase.from('users').update({ password_hash: upgraded }).eq('id', user.id).then(() => { }).catch(() => { });
     }
 
     // Cache wallet (never overwrite live in-memory balance if user has an active escrow or unsaved write)
