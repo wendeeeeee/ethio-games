@@ -993,8 +993,23 @@
       <button class="modal-close-btn" id="closeHistoryModalBtn" title="ዝጋ (Close)">✕</button>
 
       <div class="simple-deposit-header">
-        <h3 class="simple-deposit-title">📜 የግብይት ታሪክ (History)</h3>
+        <h3 class="simple-deposit-title">📜 መለያ እና የግብይት ታሪክ</h3>
         <span class="simple-deposit-balance">ቀሪ ሂሳብ: <strong id="historyModalBalanceDisplay">0 ETB</strong></span>
+      </div>
+
+      <!-- Change Username Card inside Profile/History Modal -->
+      <div
+        style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; text-align: left;">
+        <div style="font-size: 12px; font-weight: 800; color: #334155; margin-bottom: 6px;">✏️ ስም ቀይር (Change Username)
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <input type="text" id="historyRenameInput" maxlength="30" placeholder="አዲስ ስም..."
+            style="flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1.5px solid #cbd5e1; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff; outline: none;">
+          <button type="button" id="historyRenameSaveBtn"
+            style="padding: 8px 14px; border-radius: 8px; border: none; background: #10b981; color: #ffffff; font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap;">💾
+            አስቀምጥ</button>
+        </div>
+        <div id="historyRenameMsg" style="display: none; font-size: 11px; font-weight: 700; margin-top: 6px;"></div>
       </div>
 
       <div style="display: flex; gap: 6px; margin-bottom: 12px;">
@@ -1111,23 +1126,33 @@
     </div>
   </div>
 
-  <!-- REGISTERED USER NOTICE POPUP (Yesterday's Update & Deposit Fixed) -->
-  <div id="depositFixedNoticeModal" class="modal-overlay" style="display: none; z-index: 9000;">
+  <!-- REGISTERED USER OPTIONAL RENAME MODAL ("ስም መቀየር ይፈልጋሉ?") -->
+  <div id="renamePromptModal" class="modal-overlay" style="display: none; z-index: 9050;">
     <div class="modal-content"
-      style="max-width: 420px; text-align: center; border: 2px solid #10b981; background: #ffffff; color: #0f172a; border-radius: 20px; padding: 24px 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.35);">
-      <div style="font-size: 44px; margin-bottom: 8px;">📢</div>
-      <div style="font-size: 19px; font-weight: 900; color: #065f46; margin-bottom: 10px;">
-        Deposit ሙሉ በሙሉ ተስተካክሏል!
+      style="max-width: 410px; position: relative; text-align: center; border: 2px solid #3b82f6; background: #ffffff; color: #0f172a; border-radius: 20px; padding: 24px 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.35);">
+      <button type="button" class="modal-close-btn" id="closeRenamePromptBtn" title="ዝጋ (Close)">✕</button>
+      <div style="font-size: 40px; margin-bottom: 8px;">✏️</div>
+      <div style="font-size: 19px; font-weight: 900; color: #1e3a8a; margin-bottom: 6px;">
+        ስም መቀየር ይፈልጋሉ?
       </div>
-      <p style="color: #334155; font-size: 14px; line-height: 1.65; margin-bottom: 18px;">
-        ትናንት የሲስተም ማሻሻያ (Update) እየተደረገ ስለነበር <strong>Deposit አልሰራም</strong> ያላችሁ ተጫዋቾች ይቅርታ — አሁን ችግሩ ሙሉ በሙሉ
-        ተስተካክሏል!<br>
-        አሁን በነጻነት Deposit አድርገው መጫወት ይችላሉ።
+      <p style="color: #475569; font-size: 13px; line-height: 1.55; margin: 0 0 14px 0;">
+        የአሁኑ ስምዎ <strong id="renamePromptCurrentName" style="color: #0f172a;">—</strong> ነው።<br>
+        መቀየር ከፈለጉ አዲስ ስምዎን ከታች ያስገቡ፣ ካልፈለጉ «አይ፣ ይቆይ» ይንኩ።
       </p>
-      <button type="button" id="closeDepositNoticeBtn"
-        style="width: 100%; background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; padding: 12px 18px; font-size: 15px; font-weight: 800; border-radius: 12px; cursor: pointer;">
-        ✅ እሺ (ገባኝ)
-      </button>
+      <input type="text" id="renamePromptInput" maxlength="30" placeholder="አዲስ ስም (ቢያንስ 2 ፊደል)"
+        style="width: 100%; box-sizing: border-box; padding: 11px 14px; border-radius: 11px; border: 1.5px solid #cbd5e1; font-size: 14px; font-weight: 700; color: #0f172a; background: #f8fafc; outline: none; margin-bottom: 10px;">
+      <div id="renamePromptErr"
+        style="display: none; color: #dc2626; font-size: 12px; font-weight: 700; margin-bottom: 10px;"></div>
+      <div style="display: flex; gap: 10px;">
+        <button type="button" id="renamePromptSkipBtn"
+          style="flex: 1; background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 11px 12px; font-size: 13px; font-weight: 800; border-radius: 12px; cursor: pointer;">
+          አይ፣ ይቆይ
+        </button>
+        <button type="button" id="renamePromptSaveBtn"
+          style="flex: 1.2; background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff; border: none; padding: 11px 14px; font-size: 14px; font-weight: 800; border-radius: 12px; cursor: pointer;">
+          ✅ ስም ቀይር
+        </button>
+      </div>
     </div>
   </div>
 

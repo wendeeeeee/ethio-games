@@ -738,10 +738,86 @@ function renderTransactionHistory() {
   }).join('');
 }
 
+async function saveNewUsername(rawName) {
+  const cleanName = String(rawName || '').replace(/\s+/g, ' ').trim();
+  if (!cleanName || cleanName.length < 2) {
+    throw new Error('እባክዎ ስምዎን ያስገቡ (ቢያንስ 2 ፊደል)');
+  }
+  if (cleanName.length > 30) {
+    throw new Error('ስም ከ 30 ፊደል መብለጥ የለበትም');
+  }
+  if (isGenericName(cleanName)) {
+    throw new Error('እባክዎ ትክክለኛ የራስዎን ስም ያስገቡ (Player ወይም ተጫዋች መጠቀም አይቻልም)');
+  }
+  const res = await authFetch('/api/user/profile/name', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, name: cleanName })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data || !data.success) {
+    throw new Error((data && data.message) || 'ስም መቀየር አልተቻለም');
+  }
+  playerName = data.name || cleanName;
+  localStorage.setItem('conquer_user_name', playerName);
+  if (data.wallet) {
+    applyWalletUpdate(data.wallet);
+  } else {
+    if (walletUserDisplay) {
+      walletUserDisplay.textContent = playerName;
+      walletUserDisplay.title = playerName;
+    }
+    const sNameDisp = document.getElementById('sekaPlayerNameDisplayVal');
+    if (sNameDisp) sNameDisp.textContent = playerName;
+  }
+  if (socket && socket.connected && userPhone) {
+    socket.emit('register_user', { userId, name: playerName, phone: userPhone, authToken });
+  }
+  return data;
+}
+
+const historyRenameInput = document.getElementById('historyRenameInput');
+const historyRenameSaveBtn = document.getElementById('historyRenameSaveBtn');
+const historyRenameMsg = document.getElementById('historyRenameMsg');
+
+if (historyRenameSaveBtn) {
+  historyRenameSaveBtn.addEventListener('click', async () => {
+    if (!historyRenameInput) return;
+    if (historyRenameMsg) historyRenameMsg.style.display = 'none';
+    historyRenameSaveBtn.disabled = true;
+    historyRenameSaveBtn.textContent = '⏳...';
+    try {
+      const data = await saveNewUsername(historyRenameInput.value);
+      if (userId) localStorage.setItem(`${RENAME_PROMPT_KEY_PREFIX}${userId}`, '1');
+      if (historyRenameMsg) {
+        historyRenameMsg.style.color = '#059669';
+        historyRenameMsg.textContent = data.message || `✅ ስምዎ ወደ «${playerName}» ተቀይሯል!`;
+        historyRenameMsg.style.display = 'block';
+      }
+      playWinSound();
+      showSortToast(`✅ ስምዎ ወደ «${playerName}» ተቀይሯል!`);
+    } catch (err) {
+      if (historyRenameMsg) {
+        historyRenameMsg.style.color = '#dc2626';
+        historyRenameMsg.textContent = err.message || 'ስም መቀየር አልተቻለም';
+        historyRenameMsg.style.display = 'block';
+      }
+    } finally {
+      historyRenameSaveBtn.disabled = false;
+      historyRenameSaveBtn.textContent = '💾 አስቀምጥ';
+    }
+  });
+}
+
 async function openTransactionHistoryModal() {
   if (!userId || !transactionHistoryModal) return;
   if (historyModalBalanceDisplay) {
     historyModalBalanceDisplay.textContent = `${Number(currentUserBalance || 0).toLocaleString()} ETB`;
+  }
+  if (historyRenameInput) historyRenameInput.value = playerName || '';
+  if (historyRenameMsg) {
+    historyRenameMsg.style.display = 'none';
+    historyRenameMsg.textContent = '';
   }
   transactionHistoryModal.style.display = 'flex';
   if (txHistoryList) {
@@ -1231,7 +1307,7 @@ if (loginForm) {
         bindUserSocketListeners();
         socket.emit('register_user', { userId, name: playerName, phone: userPhone, authToken });
         closeRegistrationModal();
-        maybeShowRegisteredDepositNotice();
+        maybeShowRenamePromptModal();
         playWinSound();
         showSortToast(`🎉 እንኳን ደህና መጡ ${playerName}!`);
       } else {
@@ -1338,6 +1414,7 @@ if (registerForm) {
         localStorage.setItem('conquer_user_name', playerName);
         localStorage.setItem('conquer_user_phone', userPhone);
         localStorage.setItem('conquer_user_registered', 'true');
+        localStorage.setItem(`${RENAME_PROMPT_KEY_PREFIX}${userId}`, '1');
 
         applyWalletUpdate({
           id: userId,
@@ -1371,9 +1448,8 @@ if (registerForm) {
   });
 }
 
-// Maintenance Mode Overlay & Registered-User Deposit Notice Popup
+// Maintenance Mode Overlay & Registered-User Rename Prompt
 let isMaintenanceActive = false;
-const DEPOSIT_FIXED_NOTICE_KEY = 'ethio_deposit_fixed_notice_2026_12_04';
 
 function applyMaintenanceState(state) {
   const overlay = document.getElementById('maintenanceBlockOverlay');
@@ -1383,7 +1459,7 @@ function applyMaintenanceState(state) {
   if (!state || !state.enabled) {
     isMaintenanceActive = false;
     if (overlay) overlay.style.display = 'none';
-    maybeShowRegisteredDepositNotice();
+    maybeShowRenamePromptModal();
     return;
   }
   isMaintenanceActive = true;
@@ -1391,28 +1467,63 @@ function applyMaintenanceState(state) {
   if (titleEl && state.title) titleEl.textContent = state.title;
   if (msgEl && state.message) msgEl.textContent = state.message;
   if (overlay) overlay.style.display = 'flex';
-  const noticeModal = document.getElementById('depositFixedNoticeModal');
-  if (noticeModal) noticeModal.style.display = 'none';
+  const renModal = document.getElementById('renamePromptModal');
+  if (renModal) renModal.style.display = 'none';
 }
 
-function maybeShowRegisteredDepositNotice() {
+const RENAME_PROMPT_KEY_PREFIX = 'ethio_rename_prompt_2026_12_14_';
+
+function maybeShowRenamePromptModal() {
   if (isMaintenanceActive) return;
-  if (!isUserRegistered || !userPhone) return;
-  if (localStorage.getItem(DEPOSIT_FIXED_NOTICE_KEY) === '1') return;
+  if (!isUserRegistered || !userPhone || !userId || !authToken) return;
+  if (localStorage.getItem(`${RENAME_PROMPT_KEY_PREFIX}${userId}`) === '1') return;
   const regModal = document.getElementById('registerModal');
   if (regModal && regModal.style.display === 'flex') return;
-  const modal = document.getElementById('depositFixedNoticeModal');
-  if (modal && modal.style.display !== 'flex') {
-    modal.style.display = 'flex';
-  }
+  const inGameView = gameView && gameView.style.display !== 'none';
+  if (inGameView) return;
+  const modal = document.getElementById('renamePromptModal');
+  if (!modal || modal.style.display === 'flex') return;
+  const curEl = document.getElementById('renamePromptCurrentName');
+  const inpEl = document.getElementById('renamePromptInput');
+  const errEl = document.getElementById('renamePromptErr');
+  if (curEl) curEl.textContent = playerName || 'ተጫዋች';
+  if (inpEl) inpEl.value = '';
+  if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+  modal.style.display = 'flex';
 }
 
-const closeDepositNoticeBtn = document.getElementById('closeDepositNoticeBtn');
-if (closeDepositNoticeBtn) {
-  closeDepositNoticeBtn.addEventListener('click', () => {
-    localStorage.setItem(DEPOSIT_FIXED_NOTICE_KEY, '1');
-    const modal = document.getElementById('depositFixedNoticeModal');
-    if (modal) modal.style.display = 'none';
+function dismissRenamePromptModal() {
+  if (userId) localStorage.setItem(`${RENAME_PROMPT_KEY_PREFIX}${userId}`, '1');
+  const modal = document.getElementById('renamePromptModal');
+  if (modal) modal.style.display = 'none';
+}
+
+const renamePromptSkipBtn = document.getElementById('renamePromptSkipBtn');
+const closeRenamePromptBtn = document.getElementById('closeRenamePromptBtn');
+const renamePromptSaveBtn = document.getElementById('renamePromptSaveBtn');
+if (renamePromptSkipBtn) renamePromptSkipBtn.addEventListener('click', dismissRenamePromptModal);
+if (closeRenamePromptBtn) closeRenamePromptBtn.addEventListener('click', dismissRenamePromptModal);
+if (renamePromptSaveBtn) {
+  renamePromptSaveBtn.addEventListener('click', async () => {
+    const inpEl = document.getElementById('renamePromptInput');
+    const errEl = document.getElementById('renamePromptErr');
+    if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+    renamePromptSaveBtn.disabled = true;
+    renamePromptSaveBtn.textContent = '⏳...';
+    try {
+      await saveNewUsername(inpEl ? inpEl.value : '');
+      dismissRenamePromptModal();
+      playWinSound();
+      showSortToast(`✅ ስምዎ ወደ «${playerName}» ተቀይሯል!`);
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message || 'ስም መቀየር አልተቻለም';
+        errEl.style.display = 'block';
+      }
+    } finally {
+      renamePromptSaveBtn.disabled = false;
+      renamePromptSaveBtn.textContent = '✅ ስም ቀይር';
+    }
   });
 }
 
@@ -1586,7 +1697,7 @@ socket.on('active_room_expired', ({ roomId } = {}) => {
 
 socket.on('wallet_update', (wallet) => {
   applyWalletUpdate(wallet);
-  maybeShowRegisteredDepositNotice();
+  maybeShowRenamePromptModal();
 });
 
 socket.on('user_not_registered', () => {

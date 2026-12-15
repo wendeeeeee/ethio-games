@@ -845,18 +845,49 @@ class WalletManager {
     return next;
   }
 
-  async updateProfileAsync(userId, { name, phone }) {
-    const wallet = await this.getWalletAsync(userId, name, phone);
-    if (name) wallet.name = name;
-    if (phone) wallet.phone = phone;
+  async updatePlayerNameAsync(userId, newName) {
+    if (!userId || this._isBot(userId)) {
+      throw new Error('⚠️ ስም ለመቀየር የተመዘገበ አካውንት ያስፈልጋል!');
+    }
+    const cleanName = String(newName || '').replace(/\s+/g, ' ').trim();
+    if (!cleanName || cleanName.length < 2) {
+      throw new Error('እባክዎ ስምዎን ያስገቡ (ቢያንስ 2 ፊደል)');
+    }
+    if (cleanName.length > 30) {
+      throw new Error('ስም ከ 30 ፊደል መብለጥ የለበትም');
+    }
+    if (this._isGenericName(cleanName)) {
+      throw new Error('እባክዎ ትክክለኛ የራስዎን ስም ያስገቡ (Player ወይም ተጫዋች መጠቀም አይቻልም)');
+    }
 
-    await supabase.from('users').update({
-      name: wallet.name,
-      phone: wallet.phone,
-      updated_at: new Date().toISOString()
-    }).eq('id', wallet.id);
+    const wallet = (await this.findRegisteredUser(userId)) || (await this.getWalletAsync(userId));
+    if (!wallet || !wallet.phone) {
+      throw new Error('⚠️ ስም ለመቀየር የተመዘገበ አካውንት ያስፈልጋል!');
+    }
+
+    wallet.name = cleanName;
+    this.wallets.set(wallet.id, wallet);
+
+    const uRec = (this.usersList || []).find(u => u && u.id === wallet.id);
+    if (uRec) {
+      uRec.name = cleanName;
+      this._saveUsersToFile();
+    }
+
+    const { error } = await supabase
+      .from('users')
+      .update({ name: cleanName, updated_at: new Date().toISOString() })
+      .eq('id', wallet.id);
+    if (error) {
+      console.error('[WalletManager] Supabase updatePlayerNameAsync error:', error.message);
+      throw new Error('ስም ማስቀመጥ አልተቻለም፤ እባክዎ እንደገና ይሞክሩ።');
+    }
 
     return wallet;
+  }
+
+  async updateProfileAsync(userId, { name }) {
+    return this.updatePlayerNameAsync(userId, name);
   }
 
   updateProfile(userId, { name, phone }) {

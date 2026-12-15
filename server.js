@@ -1423,6 +1423,41 @@ app.get('/api/user/profile/:userId', async (req, res) => {
   res.json({ success: true, wallet });
 });
 
+app.post('/api/user/profile/name', rateLimit(10, 60000), async (req, res) => {
+  const { userId, name } = req.body || {};
+  if (!userId || !requireUserAuth(req, res, userId)) return;
+  try {
+    const wallet = await walletManager.updatePlayerNameAsync(userId, name);
+    socketPlayerMap.forEach((pInfo) => {
+      if (pInfo && pInfo.userId === wallet.id) {
+        pInfo.name = wallet.name;
+      }
+    });
+    let waitingUpdated = false;
+    for (const roomMap of [rooms, sekaRooms, damaRooms]) {
+      roomMap.forEach((r) => {
+        if (!r || r.status === 'FINISHED' || r.status === 'EXPIRED') return;
+        const p = r.players && r.players.find(pl => pl && pl.id === wallet.id);
+        if (p) p.name = wallet.name;
+        if (r.creator && r.creator.id === wallet.id) r.creator.name = wallet.name;
+        if (r.joiner && r.joiner.id === wallet.id) r.joiner.name = wallet.name;
+        if (p && r.status === 'WAITING') waitingUpdated = true;
+      });
+    }
+    if (waitingUpdated) io.emit('rooms_updated');
+    broadcastWallet(wallet.id);
+    broadcastOnlinePlayers();
+    res.json({
+      success: true,
+      name: wallet.name,
+      wallet,
+      message: `✅ ስምዎ ወደ «${wallet.name}» ተቀይሯል!`
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message || 'ስም መቀየር አልተቻለም' });
+  }
+});
+
 app.get('/api/rooms', (req, res) => {
   const list = [];
   const now = Date.now();
@@ -2005,12 +2040,18 @@ io.on('connection', (socket) => {
     broadcastOnlinePlayers();
   });
 
-  // Update Profile
-  socket.on('update_profile', async ({ userId, name, phone, authToken } = {}) => {
+  // Update Profile (name only)
+  socket.on('update_profile', async ({ userId, name, authToken } = {}) => {
     if (!verifyRealMoneySocketUser(userId, authToken)) return;
-    socketPlayerMap.set(socket.id, { userId, name, phone });
-    const wallet = await walletManager.updateProfileAsync(userId, { name, phone });
-    socket.emit('wallet_update', wallet);
+    try {
+      const wallet = await walletManager.updatePlayerNameAsync(userId, name);
+      const prev = socketPlayerMap.get(socket.id) || {};
+      socketPlayerMap.set(socket.id, { ...prev, userId: wallet.id, name: wallet.name, phone: wallet.phone });
+      socket.emit('wallet_update', wallet);
+      broadcastOnlinePlayers();
+    } catch (err) {
+      socket.emit('error_msg', err.message || 'ስም መቀየር አልተቻለም');
+    }
   });
 
   // Create Table
