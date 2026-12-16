@@ -461,6 +461,8 @@ if (returnToGameBtn) {
   });
 }
 
+let _lastZeroSyncedTurnKey = '';
+
 function updateTurnDisplay(state) {
   const s = state || currentGameState;
   if (!s || !turnIndicator) return;
@@ -526,10 +528,11 @@ function updateTurnDisplay(state) {
     socket.emit('sync_game_state', { roomId: currentRoomId, userId, authToken });
   }
 
-  // Sync with server before requesting timeout check so stale "opponent turn" UI never forfeits you
+  // Sync with server once per turn at sec === 0 before requesting timeout check
   if (sec <= 0 && currentRoomId) {
-    if (!s._syncedAtZero && socket && socket.connected) {
-      s._syncedAtZero = true;
+    const turnKey = `${s.roomId || currentRoomId}:${s.currentTurnPlayerId || ''}:${s.turnState || ''}`;
+    if (_lastZeroSyncedTurnKey !== turnKey && socket && socket.connected) {
+      _lastZeroSyncedTurnKey = turnKey;
       s._lastSyncAt = now;
       socket.emit('sync_game_state', { roomId: currentRoomId, userId, authToken });
       return;

@@ -107,7 +107,7 @@ class DamaGameRoom {
     return this.players.find(p => p && p.id !== playerId) || null;
   }
 
-  resetTurnTimer(onTimeout) {
+  resetTurnTimer(onTimeout, durationOverrideMs = null) {
     if (this.turnTimer) {
       clearTimeout(this.turnTimer);
       this.turnTimer = null;
@@ -116,7 +116,8 @@ class DamaGameRoom {
       this.turnDeadline = null;
       return;
     }
-    const durationMs = this.mustContinueFrom ? 10 * 1000 : 60 * 1000;
+    const defaultMs = this.mustContinueFrom ? 10 * 1000 : 60 * 1000;
+    const durationMs = (typeof durationOverrideMs === 'number' && durationOverrideMs > 0) ? durationOverrideMs : defaultMs;
     this.turnDeadline = Date.now() + durationMs;
     const cb = onTimeout || this.onTurnTimeoutCallback;
     this.turnTimer = setTimeout(() => {
@@ -197,14 +198,11 @@ class DamaGameRoom {
       return;
     }
 
-    const deadline = Date.now() + 60 * 1000;
+    const rawDeadline = Date.now() + 60 * 1000;
+    const deadline = (this.currentTurnPlayerId === userId && this.turnDeadline)
+      ? Math.min(rawDeadline, this.turnDeadline)
+      : rawDeadline;
     this.temporarilyLeft[userId] = { leftAt: Date.now(), deadline };
-
-    if (this.currentTurnPlayerId === userId && this.turnTimer) {
-      clearTimeout(this.turnTimer);
-      this.turnTimer = null;
-      this.turnDeadline = null;
-    }
 
     if (this.leaveTimeouts[userId]) {
       clearTimeout(this.leaveTimeouts[userId]);
@@ -257,8 +255,9 @@ class DamaGameRoom {
     }
     if (this.temporarilyLeft && this.temporarilyLeft[userId]) {
       delete this.temporarilyLeft[userId];
-      if (this.status === 'PLAYING' && this.currentTurnPlayerId === userId) {
-        this.resetTurnTimer(this.onTurnTimeoutCallback);
+      if (this.status === 'PLAYING' && this.currentTurnPlayerId === userId && !this.turnTimer) {
+        const remainingMs = this.turnDeadline ? Math.max(50, this.turnDeadline - Date.now()) : (this.mustContinueFrom ? 10 * 1000 : 60 * 1000);
+        this.resetTurnTimer(this.onTurnTimeoutCallback, remainingMs);
       }
       return true;
     }
@@ -517,8 +516,19 @@ class DamaGameRoom {
       isMyTurn,
       winner: this.winner,
       winReason: this.winReason,
-      turnDeadline: this.turnDeadline,
-      turnSecondsLeft: this.turnDeadline ? Math.max(0, Math.round((this.turnDeadline - Date.now()) / 1000)) : (this.mustContinueFrom ? 10 : 60),
+      turnDeadline: this.turnDeadline || (
+        this.currentTurnPlayerId && this.temporarilyLeft && this.temporarilyLeft[this.currentTurnPlayerId]
+          ? this.temporarilyLeft[this.currentTurnPlayerId].deadline
+          : null
+      ),
+      turnSecondsLeft: (() => {
+        const dl = this.turnDeadline || (
+          this.currentTurnPlayerId && this.temporarilyLeft && this.temporarilyLeft[this.currentTurnPlayerId]
+            ? this.temporarilyLeft[this.currentTurnPlayerId].deadline
+            : null
+        );
+        return dl ? Math.max(0, Math.round((dl - Date.now()) / 1000)) : (this.mustContinueFrom ? 10 : 60);
+      })(),
       temporarilyLeft: this.temporarilyLeft || {},
       forfeitedPlayer: this.forfeitedPlayer,
       logs: this.logs.slice(0, 10)

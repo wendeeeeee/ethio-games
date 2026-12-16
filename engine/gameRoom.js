@@ -111,17 +111,16 @@ class GameRoom {
       return;
     }
 
-    const deadline = Date.now() + 60 * 1000;
+    const rawDeadline = Date.now() + 60 * 1000;
+    const deadline = (this.currentTurnPlayerId === userId && this.turnDeadline)
+      ? Math.min(rawDeadline, this.turnDeadline)
+      : rawDeadline;
     this.temporarilyLeft[userId] = {
       name: leftPlayer.name,
       deadline
     };
 
-    // Pause the turn timer so turn-timeout doesn't fire while player is temporarily out
-    if (this.currentTurnPlayerId === userId) {
-      this.clearTurnTimer();
-    }
-
+    // Never pause/extend the active player's 60s turn clock on disconnect/leave
     this.log(`🚪 ${leftPlayer.name} ለጊዜው ከጠረጴዛው ወጥቷል! በ1 ደቂቃ ውስጥ ካልተመለሰ ይሸነፋል!`);
 
     if (this.leaveTimeouts[userId]) {
@@ -164,17 +163,19 @@ class GameRoom {
       }
     }
     if (this.eliminatedPlayers.has(userId)) return;
-    // Restart turn timer if it's this player's turn (was paused on leave)
+    // Resume only remaining turn time if timer wasn't active; never grant a fresh 60s!
     if (this.status === 'PLAYING' && this.currentTurnPlayerId === userId && !this.turnTimer) {
-      this.resetTurnTimer(this.onTurnTimeoutCallback);
+      const remainingMs = this.turnDeadline ? Math.max(50, this.turnDeadline - Date.now()) : this.turnDuration;
+      this.resetTurnTimer(this.onTurnTimeoutCallback, remainingMs);
     }
   }
 
-  resetTurnTimer(onTimeout) {
+  resetTurnTimer(onTimeout, durationOverrideMs = null) {
     this.clearTurnTimer();
     if (this.status !== 'PLAYING') return;
 
-    this.turnDeadline = Date.now() + this.turnDuration;
+    const dur = (typeof durationOverrideMs === 'number' && durationOverrideMs > 0) ? durationOverrideMs : this.turnDuration;
+    this.turnDeadline = Date.now() + dur;
     if (!this.currentTurnPlayerId) {
       return;
     }
@@ -184,7 +185,7 @@ class GameRoom {
       if (this.status === 'PLAYING') {
         this.handleTurnTimeout(cb);
       }
-    }, this.turnDuration);
+    }, dur);
   }
 
   handleTurnTimeout(onTimeout) {
@@ -203,10 +204,13 @@ class GameRoom {
 
   checkTurnTimeout() {
     if (this.status !== 'PLAYING') return false;
-    // Don't fire turn-timeout if current turn player temporarily left unless their 60s leave deadline also passed
+    if (this.turnDeadline && Date.now() >= this.turnDeadline - 500) {
+      this.handleTurnTimeout(this.onTurnTimeoutCallback);
+      return true;
+    }
     if (this.currentTurnPlayerId && this.temporarilyLeft && this.temporarilyLeft[this.currentTurnPlayerId]) {
       const leftEntry = this.temporarilyLeft[this.currentTurnPlayerId];
-      if (leftEntry && leftEntry.deadline && Date.now() >= leftEntry.deadline) {
+      if (leftEntry && leftEntry.deadline && Date.now() >= leftEntry.deadline - 500) {
         const timedOutId = this.currentTurnPlayerId;
         const timedOutName = leftEntry.name || this.getPlayerName(timedOutId);
         delete this.temporarilyLeft[timedOutId];
@@ -224,10 +228,6 @@ class GameRoom {
         return true;
       }
       return false;
-    }
-    if (this.turnDeadline && Date.now() >= this.turnDeadline) {
-      this.handleTurnTimeout(this.onTurnTimeoutCallback);
-      return true;
     }
     return false;
   }

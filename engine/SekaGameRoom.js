@@ -65,14 +65,15 @@ class SekaGameRoom {
     }
   }
 
-  resetTurnTimer(onTimeout) {
+  resetTurnTimer(onTimeout, durationOverrideMs = null) {
     if (this.turnTimer) {
       clearTimeout(this.turnTimer);
       this.turnTimer = null;
     }
     if (this.status !== 'PLAYING') return;
 
-    this.turnDeadline = Date.now() + this.turnDuration;
+    const dur = (typeof durationOverrideMs === 'number' && durationOverrideMs > 0) ? durationOverrideMs : this.turnDuration;
+    this.turnDeadline = Date.now() + dur;
     const activePlayer = this.players.find(p => p.id === this.currentTurnPlayerId);
     if (!activePlayer || activePlayer.isBot) return;
 
@@ -81,7 +82,7 @@ class SekaGameRoom {
       if (this.status === 'PLAYING') {
         this.handleTurnTimeout(cb);
       }
-    }, this.turnDuration);
+    }, dur);
   }
 
   getActivePlayers() {
@@ -165,9 +166,13 @@ class SekaGameRoom {
 
   checkTurnTimeout() {
     if (this.status !== 'PLAYING') return false;
+    if (this.turnDeadline && Date.now() >= this.turnDeadline - 500) {
+      this.handleTurnTimeout(this.onTurnTimeoutCallback);
+      return true;
+    }
     if (this.currentTurnPlayerId && this.temporarilyLeft && this.temporarilyLeft[this.currentTurnPlayerId]) {
       const leftEntry = this.temporarilyLeft[this.currentTurnPlayerId];
-      if (leftEntry && leftEntry.deadline && Date.now() >= leftEntry.deadline) {
+      if (leftEntry && leftEntry.deadline && Date.now() >= leftEntry.deadline - 500) {
         const timedOutId = this.currentTurnPlayerId;
         const leftPlayer = this.players.find(p => p.id === timedOutId) || { id: timedOutId, name: leftEntry.name || 'Player' };
         delete this.temporarilyLeft[timedOutId];
@@ -186,10 +191,6 @@ class SekaGameRoom {
       }
       return false;
     }
-    if (this.turnDeadline && Date.now() >= this.turnDeadline) {
-      this.handleTurnTimeout(this.onTurnTimeoutCallback);
-      return true;
-    }
     return false;
   }
 
@@ -202,17 +203,14 @@ class SekaGameRoom {
       return;
     }
 
-    const deadline = Date.now() + 60 * 1000;
+    const rawDeadline = Date.now() + 60 * 1000;
+    const deadline = (this.currentTurnPlayerId === userId && this.turnDeadline)
+      ? Math.min(rawDeadline, this.turnDeadline)
+      : rawDeadline;
     this.temporarilyLeft[userId] = {
       name: leftPlayer.name,
       deadline
     };
-
-    if (this.currentTurnPlayerId === userId && this.turnTimer) {
-      clearTimeout(this.turnTimer);
-      this.turnTimer = null;
-      this.turnDeadline = null;
-    }
 
     this.log(`🚪 ${leftPlayer.name} ለጊዜው ከጠረጴዛው ወጥቷል! በ1 ደቂቃ ውስጥ ካልተመለሰ ይሸነፋል!`);
 
@@ -261,7 +259,8 @@ class SekaGameRoom {
     }
     if (this.eliminatedPlayers.has(userId)) return;
     if (this.status === 'PLAYING' && this.currentTurnPlayerId === userId && !this.turnTimer) {
-      this.resetTurnTimer(this.onTurnTimeoutCallback);
+      const remainingMs = this.turnDeadline ? Math.max(50, this.turnDeadline - Date.now()) : this.turnDuration;
+      this.resetTurnTimer(this.onTurnTimeoutCallback, remainingMs);
     }
   }
 
