@@ -818,6 +818,12 @@
     let latestRevenueData = null;
     const ADMIN_PAGE_SIZE = 10;
     const socket = io();
+    function joinAdminSocketRoom() {
+      if (adminKey && socket && socket.connected) {
+        socket.emit('join_admin_room', { adminKey });
+      }
+    }
+    socket.on('connect', joinAdminSocketRoom);
 
     function appendPaginationBar(container, currentPage, totalPages, totalItems, onPageChange) {
       if (!container || totalPages <= 1) return;
@@ -916,6 +922,7 @@
           adminKey = data.adminKey;
           localStorage.setItem('conquer_admin_key', adminKey);
           localStorage.setItem('conquer_admin_user', username);
+          joinAdminSocketRoom();
           authOverlay.style.display = 'none';
           loadDeposits();
           loadWithdrawals();
@@ -957,6 +964,7 @@
         if (res.ok) {
           adminKey = key;
           localStorage.setItem('conquer_admin_key', adminKey);
+          joinAdminSocketRoom();
           authOverlay.style.display = 'none';
           loadDeposits();
           loadWithdrawals();

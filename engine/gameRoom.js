@@ -1210,7 +1210,7 @@ class GameRoom {
       winner: this.winner,
       winReason: this.winReason,
       temporarilyLeft: this.temporarilyLeft || {},
-      logs: this.logs
+      logs: this.logs.slice(0, 12)
     };
   }
 }

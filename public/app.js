@@ -520,10 +520,11 @@ function updateTurnDisplay(state) {
   }
 
   const now = Date.now();
-  // Periodic self-healing state sync every 5s when waiting on opponent so a missed socket packet never sticks turn on opponent
+  const isBotRoom = !!s.isFreeBot || String(currentRoomId || '').includes('bot');
+  // Periodic self-healing safety sync every 20s for PvP when waiting on opponent
   if (!s._lastSyncAt) {
     s._lastSyncAt = now;
-  } else if (!isMyTurn && sec > 0 && currentRoomId && socket && socket.connected && now - s._lastSyncAt >= 5000) {
+  } else if (!isMyTurn && !isBotRoom && sec > 0 && currentRoomId && socket && socket.connected && now - s._lastSyncAt >= 20000) {
     s._lastSyncAt = now;
     socket.emit('sync_game_state', { roomId: currentRoomId, userId, authToken });
   }
@@ -1578,7 +1579,7 @@ if (playerNameInput) {
 // Socket connection
 socket.on('connect', () => {
   socket.emit('register_user', { userId, name: playerName, phone: userPhone, authToken });
-  refreshRoomsList();
+  refreshVisibleLobbyRooms();
   const inGameView = gameView && gameView.style.display !== 'none';
   if (inGameView && currentGameState && currentGameState.status === 'FINISHED') {
     return;
@@ -1787,7 +1788,7 @@ socket.on('error_msg', (msg) => {
     lastConquerRoomsSig = '';
     lastSekaRoomsSig = '';
     lastDamaRoomsSig = '';
-    refreshRoomsList();
+    refreshVisibleLobbyRooms();
   }
   showSortToast(`⚠️ ${msg}`);
 });
@@ -1807,13 +1808,20 @@ socket.on('room_expired', ({ roomId, message }) => {
     showSortToast(message || '⏳ በ 60 ሰከንድ ውስጥ ተጋጣሚ ስላልገባ ጨዋታው ተሰርዟል! አሁን አዲስ ጨዋታ መፍጠር ይችላሉ።');
     switchToLobbyView();
   }
-  refreshRoomsList();
-  refreshSekaRoomsList();
+  refreshVisibleLobbyRooms();
 });
 
+let _lobbyRefreshDebounce = null;
+function scheduleVisibleLobbyRefresh() {
+  if (_lobbyRefreshDebounce) return;
+  _lobbyRefreshDebounce = setTimeout(() => {
+    _lobbyRefreshDebounce = null;
+    refreshVisibleLobbyRooms();
+  }, 250);
+}
+
 socket.on('rooms_updated', () => {
-  refreshRoomsList();
-  refreshSekaRoomsList();
+  scheduleVisibleLobbyRefresh();
 });
 
 function renderRecentWinners(list) {
@@ -3257,10 +3265,19 @@ if (playBotBtn) {
   });
 }
 
+function refreshVisibleLobbyRooms() {
+  const lView = document.getElementById('lobbyView');
+  if (!lView || lView.style.display === 'none') return;
+  const sSec = document.getElementById('sekaLobbySection');
+  const cSec = document.getElementById('conquerLobbySection');
+  const dSec = document.getElementById('damaLobbySection');
+  if (sSec && sSec.style.display !== 'none') refreshSekaRoomsList();
+  if (cSec && cSec.style.display !== 'none') refreshRoomsList();
+  if (dSec && dSec.style.display !== 'none') refreshDamaRoomsList();
+}
+
 // Fetch Active Rooms
 async function refreshRoomsList() {
-  refreshSekaRoomsList();
-  refreshDamaRoomsList();
   try {
     const res = await fetch('/api/rooms');
     const rooms = await res.json();
@@ -3394,9 +3411,7 @@ window.cancelCreatedRoom = function (roomId) {
   lastDamaRoomsSig = '';
   playCardSound();
   showSortToast('ጠረጴዛው ተሰርዟል፤ አዲስ ጨዋታ መፍጠር ይችላሉ');
-  refreshSekaRoomsList();
-  refreshDamaRoomsList();
-  refreshRoomsList();
+  refreshVisibleLobbyRooms();
 };
 
 async function refreshDamaRoomsList() {
@@ -3459,16 +3474,9 @@ async function refreshDamaRoomsList() {
 
 if (!window.sekaRoomsAutoRefresh) {
   window.sekaRoomsAutoRefresh = setInterval(() => {
-    const sSec = document.getElementById('sekaLobbySection');
-    const cSec = document.getElementById('conquerLobbySection');
-    const dSec = document.getElementById('damaLobbySection');
-    const lView = document.getElementById('lobbyView');
-    if (lView && lView.style.display !== 'none') {
-      if (sSec && sSec.style.display !== 'none') refreshSekaRoomsList();
-      if (cSec && cSec.style.display !== 'none') refreshRoomsList();
-      if (dSec && dSec.style.display !== 'none') refreshDamaRoomsList();
-    }
-  }, 2500);
+    if (document.hidden) return;
+    refreshVisibleLobbyRooms();
+  }, 8000);
 }
 
 window.joinDamaRoom = function (roomId) {
@@ -3608,9 +3616,7 @@ function switchToLobbyView() {
   gameResultModal.style.display = 'none';
   const winningHandDisplay = document.getElementById('winningHandDisplay');
   if (winningHandDisplay) winningHandDisplay.style.display = 'none';
-  refreshRoomsList();
-  refreshSekaRoomsList();
-  refreshDamaRoomsList();
+  refreshVisibleLobbyRooms();
 }
 
 

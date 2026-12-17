@@ -22,6 +22,7 @@ try {
 } catch (e) { }
 
 const express = require('express');
+const compression = require('compression');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
@@ -61,6 +62,7 @@ function isAllowedOrigin(origin, reqHost) {
 }
 
 const io = new Server(server, {
+  perMessageDeflate: { threshold: 512 },
   allowRequest: (req, callback) => {
     callback(null, isAllowedOrigin(req.headers.origin, req.headers.host));
   }
@@ -144,9 +146,22 @@ app.use(cors((req, cb) => {
     credentials: true
   });
 }));
+app.use(compression({ threshold: 512 }));
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: true,
+  lastModified: true,
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    } else if (filePath.includes(`${path.sep}images${path.sep}`) || filePath.includes('/images/')) {
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+    }
+  }
+}));
 
 // Simple in-memory rate limiter for auth & financial endpoints
 const _rateBuckets = new Map();
@@ -354,7 +369,7 @@ app.post('/api/wallet/deposit', rateLimit(15, 60000), async (req, res) => {
     });
 
     // Notify admins listening via socket
-    io.emit('new_deposit_request', deposit);
+    emitToAdmins('new_deposit_request', deposit);
 
     res.json({
       success: true,
@@ -447,8 +462,8 @@ app.post('/api/wallet/withdraw', rateLimit(10, 60000), async (req, res) => {
       throw createErr;
     }
 
-    io.emit(`wallet_${userId}`, userWallet);
-    io.emit('new_withdraw_request', withdraw);
+    broadcastWallet(userId);
+    emitToAdmins('new_withdraw_request', withdraw);
 
     res.json({
       success: true,
@@ -536,10 +551,9 @@ app.post('/api/admin/user/credit', async (req, res) => {
     });
     await depositManager.approveDeposit(deposit.id, (note || '').trim() || 'Direct credit by Admin');
 
-    io.emit(`wallet_${userId}`, wallet);
     broadcastWallet(userId);
-    io.emit(`deposit_approved_${userId}`, { amount: num, transactionId: txnId, depositId: deposit.id });
-    io.emit('deposit_status_changed', { id: deposit.id, status: 'APPROVED' });
+    emitToUser(userId, `deposit_approved_${userId}`, { amount: num, transactionId: txnId, depositId: deposit.id });
+    emitToAdmins('deposit_status_changed', { id: deposit.id, status: 'APPROVED' });
 
     res.json({ success: true, wallet, deposit });
   } catch (err) {
@@ -578,7 +592,6 @@ app.post('/api/admin/user/debit', async (req, res) => {
     }
     await walletManager._flushPendingSaves(userId);
 
-    io.emit(`wallet_${userId}`, resWithdraw.wallet);
     broadcastWallet(userId);
 
     res.json({ success: true, wallet: resWithdraw.wallet });
@@ -594,7 +607,7 @@ app.get('/api/admin/live-players', (req, res) => {
   if (!isAdminAuthorized(adminKey)) {
     return res.status(403).json({ success: false, message: 'Unauthorized' });
   }
-  const data = getOnlinePlayersData();
+  const data = getOnlinePlayersData(true);
   const waitingRooms = [];
   rooms.forEach((r) => {
     if (r && r.status === 'WAITING') {
@@ -849,14 +862,14 @@ app.post('/api/admin/deposit/approve', async (req, res) => {
     await walletManager._flushPendingSaves(deposit.userId);
 
     // Notify user via socket
-    io.emit(`wallet_${deposit.userId}`, wallet);
-    io.emit(`deposit_approved_${deposit.userId}`, {
+    broadcastWallet(deposit.userId);
+    emitToUser(deposit.userId, `deposit_approved_${deposit.userId}`, {
       amount: deposit.amount,
       transactionId: deposit.transactionId,
       depositId: deposit.id
     });
     // Notify admin panel
-    io.emit('deposit_status_changed', { id: deposit.id, status: 'APPROVED' });
+    emitToAdmins('deposit_status_changed', { id: deposit.id, status: 'APPROVED' });
 
     res.json({ success: true, deposit, wallet });
   } catch (err) {
@@ -876,13 +889,13 @@ app.post('/api/admin/deposit/reject', async (req, res) => {
     const deposit = await depositManager.rejectDeposit(depositId, reason || 'Transaction ID አልተገኘም / ትክክል አይደለም');
 
     // Notify user via socket
-    io.emit(`deposit_rejected_${deposit.userId}`, {
+    emitToUser(deposit.userId, `deposit_rejected_${deposit.userId}`, {
       depositId: deposit.id,
       transactionId: deposit.transactionId,
       reason: deposit.adminNote
     });
     // Notify admin panel
-    io.emit('deposit_status_changed', { id: deposit.id, status: 'REJECTED' });
+    emitToAdmins('deposit_status_changed', { id: deposit.id, status: 'REJECTED' });
 
     res.json({ success: true, deposit });
   } catch (err) {
@@ -899,7 +912,7 @@ app.post('/api/admin/deposits/mark-all-approved', async (req, res) => {
   }
   try {
     const results = await depositManager.markAllPendingApproved();
-    io.emit('deposit_status_changed', { bulk: true });
+    emitToAdmins('deposit_status_changed', { bulk: true });
     res.json({ success: true, count: results.length, deposits: results });
   } catch (err) {
     console.error('[Admin MarkAllApproved] Error:', err.message);
@@ -926,7 +939,7 @@ app.post('/api/admin/withdrawals/mark-all-approved', async (req, res) => {
   }
   try {
     const results = await withdrawManager.markAllPendingApproved();
-    io.emit('withdraw_status_changed', { bulk: true });
+    emitToAdmins('withdraw_status_changed', { bulk: true });
     res.json({ success: true, count: results.length, withdrawals: results });
   } catch (err) {
     console.error('[Admin MarkAllWithdrawsApproved] Error:', err.message);
@@ -947,15 +960,15 @@ app.post('/api/admin/withdraw/approve', async (req, res) => {
     const wallet = walletManager.completeWithdraw(w.userId, w.amount, w.method, w.accountNumber);
     await walletManager._flushPendingSaves(w.userId);
 
-    io.emit(`wallet_${w.userId}`, wallet);
-    io.emit(`withdraw_approved_${w.userId}`, {
+    broadcastWallet(w.userId);
+    emitToUser(w.userId, `withdraw_approved_${w.userId}`, {
       withdrawId: w.id,
       amount: w.amount,
       method: w.method,
       accountNumber: w.accountNumber,
       payoutTxnId: w.payoutTxnId
     });
-    io.emit('withdraw_status_changed', { id: w.id, status: 'APPROVED' });
+    emitToAdmins('withdraw_status_changed', { id: w.id, status: 'APPROVED' });
 
     res.json({ success: true, withdraw: w, wallet });
   } catch (err) {
@@ -977,13 +990,13 @@ app.post('/api/admin/withdraw/reject', async (req, res) => {
     const wallet = walletManager.refundWithdraw(w.userId, w.amount);
     await walletManager._flushPendingSaves(w.userId);
 
-    io.emit(`wallet_${w.userId}`, wallet);
-    io.emit(`withdraw_rejected_${w.userId}`, {
+    broadcastWallet(w.userId);
+    emitToUser(w.userId, `withdraw_rejected_${w.userId}`, {
       withdrawId: w.id,
       amount: w.amount,
       reason: w.adminNote
     });
-    io.emit('withdraw_status_changed', { id: w.id, status: 'REJECTED' });
+    emitToAdmins('withdraw_status_changed', { id: w.id, status: 'REJECTED' });
 
     res.json({ success: true, withdraw: w, wallet });
   } catch (err) {
@@ -1588,8 +1601,8 @@ app.get('/api/recent-winners', (req, res) => {
   res.json(recentWinners);
 });
 
-function getOnlinePlayersData() {
-  const playingRooms = [];
+function getOnlinePlayersData(includePlayingRooms = false) {
+  const playingRooms = includePlayingRooms ? [] : undefined;
   const conquerByStake = {};
   const sekaByStake = {};
   const damaByStake = {};
@@ -1607,13 +1620,15 @@ function getOnlinePlayersData() {
       if (!room.isFreeBot && stake > 0 && humanCount > 0) {
         conquerByStake[stake] = (conquerByStake[stake] || 0) + humanCount;
       }
-      playingRooms.push({
-        roomId: room.roomId,
-        gameType: 'CONQUER',
-        stakeAmount: stake,
-        isBot: !!room.isFreeBot,
-        players
-      });
+      if (includePlayingRooms) {
+        playingRooms.push({
+          roomId: room.roomId,
+          gameType: 'CONQUER',
+          stakeAmount: stake,
+          isBot: !!room.isFreeBot,
+          players
+        });
+      }
     }
   });
 
@@ -1629,13 +1644,15 @@ function getOnlinePlayersData() {
       if (!room.isFreeBot && stake > 0 && humanCount > 0) {
         sekaByStake[stake] = (sekaByStake[stake] || 0) + humanCount;
       }
-      playingRooms.push({
-        roomId: room.roomId,
-        gameType: 'SEKA',
-        stakeAmount: stake,
-        isBot: !!room.isFreeBot,
-        players
-      });
+      if (includePlayingRooms) {
+        playingRooms.push({
+          roomId: room.roomId,
+          gameType: 'SEKA',
+          stakeAmount: stake,
+          isBot: !!room.isFreeBot,
+          players
+        });
+      }
     }
   });
 
@@ -1651,14 +1668,16 @@ function getOnlinePlayersData() {
       if (!room.isFreeBot && stake > 0 && humanCount > 0) {
         damaByStake[stake] = (damaByStake[stake] || 0) + humanCount;
       }
-      playingRooms.push({
-        roomId: room.roomId,
-        gameType: 'DAMA',
-        damaMode: room.mode || 'egregna',
-        stakeAmount: stake,
-        isBot: !!room.isFreeBot,
-        players
-      });
+      if (includePlayingRooms) {
+        playingRooms.push({
+          roomId: room.roomId,
+          gameType: 'DAMA',
+          damaMode: room.mode || 'egregna',
+          stakeAmount: stake,
+          isBot: !!room.isFreeBot,
+          players
+        });
+      }
     }
   });
 
@@ -1668,18 +1687,29 @@ function getOnlinePlayersData() {
   });
   const onlineCount = Math.max(uniqueUsers.size, io.engine ? io.engine.clientsCount : 0);
 
-  return {
+  const payload = {
     onlineCount,
     playingCount,
     conquerByStake,
     sekaByStake,
-    damaByStake,
-    playingRooms
+    damaByStake
   };
+  if (includePlayingRooms) {
+    payload.playingRooms = playingRooms;
+  }
+  return payload;
 }
 
 let _onlineBroadcastTimer = null;
 let _lastOnlineBroadcastAt = 0;
+let _lastOnlinePayloadSig = '';
+function emitOnlinePlayersIfChanged(force = false) {
+  const payload = getOnlinePlayersData(false);
+  const sig = JSON.stringify(payload);
+  if (!force && sig === _lastOnlinePayloadSig) return;
+  _lastOnlinePayloadSig = sig;
+  io.emit('online_players_updated', payload);
+}
 function broadcastOnlinePlayers(force = false) {
   const now = Date.now();
   const elapsed = now - _lastOnlineBroadcastAt;
@@ -1689,7 +1719,7 @@ function broadcastOnlinePlayers(force = false) {
       _onlineBroadcastTimer = null;
     }
     _lastOnlineBroadcastAt = now;
-    io.emit('online_players_updated', getOnlinePlayersData());
+    emitOnlinePlayersIfChanged(force);
     return;
   }
   if (_onlineBroadcastTimer) return;
@@ -1697,7 +1727,7 @@ function broadcastOnlinePlayers(force = false) {
   _onlineBroadcastTimer = setTimeout(() => {
     _onlineBroadcastTimer = null;
     _lastOnlineBroadcastAt = Date.now();
-    io.emit('online_players_updated', getOnlinePlayersData());
+    emitOnlinePlayersIfChanged(false);
   }, delay);
 }
 
@@ -1834,9 +1864,63 @@ function ensureWaitingRoomParticipantsAlive(room, roomMap) {
   return true;
 }
 
+function toSlimWallet(wallet) {
+  if (!wallet) return null;
+  return {
+    id: wallet.id,
+    name: wallet.name,
+    phone: wallet.phone,
+    balance: wallet.balance,
+    locked: wallet.locked || 0
+  };
+}
+
+function emitToUser(userId, eventName, payload) {
+  if (!userId) return;
+  socketPlayerMap.forEach((pInfo, sId) => {
+    if (pInfo && pInfo.userId === userId) {
+      const s = io.sockets.sockets.get(sId);
+      if (s && s.connected) {
+        s.emit(eventName, payload);
+      }
+    }
+  });
+}
+
+function emitToAdmins(eventName, payload) {
+  io.to('admins').emit(eventName, payload);
+}
+
+function notifyWaitingRoomExpired(room, expiredMsg) {
+  if (!room) return;
+  const roomId = room.roomId;
+  const creatorId = room.creator && room.creator.id;
+  const notifiedSids = new Set();
+  const payload = { roomId, message: expiredMsg };
+
+  const roomSockets = io.sockets.adapter.rooms.get(roomId);
+  if (roomSockets) {
+    roomSockets.forEach((sId) => {
+      notifiedSids.add(sId);
+      const s = io.sockets.sockets.get(sId);
+      if (s && s.connected) s.emit('room_expired', payload);
+    });
+  }
+  socketPlayerMap.forEach((p, sId) => {
+    if (p.roomId === roomId) p.roomId = null;
+    if (creatorId && p.userId === creatorId && !notifiedSids.has(sId)) {
+      notifiedSids.add(sId);
+      const s = io.sockets.sockets.get(sId);
+      if (s && s.connected) s.emit('room_expired', payload);
+    }
+  });
+}
+
 function rebindUserSocketsInRooms(userId, socket) {
   if (!userId || !socket) return;
-  const syncMap = (roomMap, gameType, stateEvent) => {
+  if (!socket._lastStateEmitAt) socket._lastStateEmitAt = new Map();
+  const now = Date.now();
+  const syncMap = (roomMap, gameType, stateEvent, broadcastFn) => {
     roomMap.forEach((room, rId) => {
       if (!room || room.status === 'FINISHED' || room.status === 'EXPIRED') return;
       const isEliminated = room.eliminatedPlayers && room.eliminatedPlayers.has(userId);
@@ -1856,15 +1940,23 @@ function rebindUserSocketsInRooms(userId, socket) {
           clearTimeout(room._cuttingLeaveTimeouts[userId]);
           delete room._cuttingLeaveTimeouts[userId];
         }
+        const wasTempLeft = !!(room.temporarilyLeft && room.temporarilyLeft[userId]);
         if (typeof room.playerReturn === 'function') room.playerReturn(userId);
-        const statePayload = gameType === 'CONQUER' ? room.getClientState(userId) : room.getPublicState(userId);
-        socket.emit(stateEvent, statePayload);
+        const lastEmit = socket._lastStateEmitAt.get(rId) || 0;
+        if (wasTempLeft) {
+          socket._lastStateEmitAt.set(rId, now);
+          broadcastFn(room);
+        } else if (now - lastEmit >= 1500) {
+          socket._lastStateEmitAt.set(rId, now);
+          const statePayload = gameType === 'CONQUER' ? room.getClientState(userId) : room.getPublicState(userId);
+          socket.emit(stateEvent, statePayload);
+        }
       }
     });
   };
-  syncMap(rooms, 'CONQUER', 'game_state');
-  syncMap(sekaRooms, 'SEKA', 'seka_game_state');
-  syncMap(damaRooms, 'DAMA', 'dama_game_state');
+  syncMap(rooms, 'CONQUER', 'game_state', broadcastRoomUpdate);
+  syncMap(sekaRooms, 'SEKA', 'seka_game_state', broadcastSekaRoomUpdate);
+  syncMap(damaRooms, 'DAMA', 'dama_game_state', broadcastDamaRoomUpdate);
 }
 
 // Serialize room creation per user so double-taps/concurrent emits can never create duplicate WAITING rooms
@@ -1958,7 +2050,13 @@ function removeUserAsJoinerFromWaitingRooms(userId, excludeRoomId = null) {
 // Socket.io Events
 io.on('connection', (socket) => {
   socket.emit('maintenance_status', getMaintenancePayload());
-  socket.emit('online_players_updated', getOnlinePlayersData());
+  socket.emit('online_players_updated', getOnlinePlayersData(false));
+
+  socket.on('join_admin_room', ({ adminKey } = {}) => {
+    if (isAdminAuthorized(adminKey)) {
+      socket.join('admins');
+    }
+  });
 
   const initialTok = socket.handshake && socket.handshake.auth && socket.handshake.auth.token;
   if (initialTok) {
@@ -2027,7 +2125,7 @@ io.on('connection', (socket) => {
         phone: wallet.phone || phone || prev.phone || ''
       });
       rebindUserSocketsInRooms(wallet.id, socket);
-      socket.emit('wallet_update', wallet);
+      socket.emit('wallet_update', toSlimWallet(wallet));
     } else {
       socketPlayerMap.set(socket.id, {
         ...prev,
@@ -2047,7 +2145,7 @@ io.on('connection', (socket) => {
       const wallet = await walletManager.updatePlayerNameAsync(userId, name);
       const prev = socketPlayerMap.get(socket.id) || {};
       socketPlayerMap.set(socket.id, { ...prev, userId: wallet.id, name: wallet.name, phone: wallet.phone });
-      socket.emit('wallet_update', wallet);
+      socket.emit('wallet_update', toSlimWallet(wallet));
       broadcastOnlinePlayers();
     } catch (err) {
       socket.emit('error_msg', err.message || 'ስም መቀየር አልተቻለም');
@@ -2120,13 +2218,7 @@ io.on('connection', (socket) => {
             broadcastWallet(room.creator.id);
           }
           const expiredMsg = '⏳ በ 60 ሰከንድ ውስጥ ተጋጣሚ ስላልገባ ጨዋታው ተሰርዟል! አሁን አዲስ ጨዋታ መፍጠር ይችላሉ።';
-          io.to(roomId).emit('room_expired', { roomId, message: expiredMsg });
-          socketPlayerMap.forEach((p, sId) => {
-            if (p.userId === (room.creator && room.creator.id)) {
-              io.to(sId).emit('room_expired', { roomId, message: expiredMsg });
-              if (p.roomId === roomId) p.roomId = null;
-            }
-          });
+          notifyWaitingRoomExpired(room, expiredMsg);
           rooms.delete(roomId);
           io.emit('rooms_updated');
         }
@@ -2574,13 +2666,7 @@ io.on('connection', (socket) => {
             broadcastWallet(room.creator.id);
           }
           const expiredMsg = '⏳ በ 60 ሰከንድ ውስጥ ተጋጣሚ ስላልገባ የሴካ ጨዋታው ተሰርዟል! አሁን አዲስ ጨዋታ መፍጠር ይችላሉ።';
-          io.to(roomId).emit('room_expired', { roomId, message: expiredMsg });
-          socketPlayerMap.forEach((p, sId) => {
-            if (p.userId === (room.creator && room.creator.id)) {
-              io.to(sId).emit('room_expired', { roomId, message: expiredMsg });
-              if (p.roomId === roomId) p.roomId = null;
-            }
-          });
+          notifyWaitingRoomExpired(room, expiredMsg);
           sekaRooms.delete(roomId);
           io.emit('rooms_updated');
         }
@@ -2805,13 +2891,7 @@ io.on('connection', (socket) => {
           walletManager.refundEscrow(room.roomId);
           if (room.creator && room.creator.id) broadcastWallet(room.creator.id);
           const expiredMsg = '⏳ በ 60 ሰከንድ ውስጥ ተጋጣሚ ስላልገባ የዳማ ጨዋታው ተሰርዟል! አሁን አዲስ ጨዋታ መፍጠር ይችላሉ።';
-          io.to(roomId).emit('room_expired', { roomId, message: expiredMsg });
-          socketPlayerMap.forEach((p, sId) => {
-            if (p.userId === (room.creator && room.creator.id)) {
-              io.to(sId).emit('room_expired', { roomId, message: expiredMsg });
-              if (p.roomId === roomId) p.roomId = null;
-            }
-          });
+          notifyWaitingRoomExpired(room, expiredMsg);
           damaRooms.delete(roomId);
           io.emit('rooms_updated');
         }
@@ -3059,10 +3139,23 @@ io.on('connection', (socket) => {
         clearTimeout(room._cuttingLeaveTimeouts[userId]);
         delete room._cuttingLeaveTimeouts[userId];
       }
-      if (typeof room.playerReturn === 'function') room.playerReturn(userId);
-      const statePayload = gameType === 'CONQUER' ? room.getClientState(userId) : room.getPublicState(userId);
-      socket.emit(stateEvent, statePayload);
-      broadcastFn(room);
+      if (typeof room.playerReturn === 'function') {
+        var _wasTempLeft = !!(room.temporarilyLeft && room.temporarilyLeft[userId]);
+        room.playerReturn(userId);
+      } else {
+        var _wasTempLeft = false;
+      }
+      if (!socket._lastStateEmitAt) socket._lastStateEmitAt = new Map();
+      const lastEmit = socket._lastStateEmitAt.get(rId) || 0;
+      const now = Date.now();
+      if (_wasTempLeft) {
+        socket._lastStateEmitAt.set(rId, now);
+        broadcastFn(room);
+      } else if (now - lastEmit >= 1500) {
+        socket._lastStateEmitAt.set(rId, now);
+        const statePayload = gameType === 'CONQUER' ? room.getClientState(userId) : room.getPublicState(userId);
+        socket.emit(stateEvent, statePayload);
+      }
     }
     return true;
   }
@@ -3177,7 +3270,13 @@ io.on('connection', (socket) => {
     if (playerInfo && playerInfo.roomId) {
       const sRoom = sekaRooms.get(playerInfo.roomId);
       if (sRoom) {
-        if (sRoom.status === 'PLAYING' && !isStaleDisconnectForRoom(sRoom, playerInfo.userId, socket.id)) {
+        if (sRoom.isFreeBot && playerInfo.userId) {
+          const uid = playerInfo.userId;
+          const rId = sRoom.roomId;
+          setTimeout(() => {
+            if (!findLiveSocketForUser(uid)) cleanupUserFreeBotGames(uid, null, rId);
+          }, 5000);
+        } else if (sRoom.status === 'PLAYING' && !isStaleDisconnectForRoom(sRoom, playerInfo.userId, socket.id)) {
           sRoom.playerLeaveTemp(playerInfo.userId, sRoom.onLeaveTimeoutCallback);
           broadcastSekaRoomUpdate(sRoom);
         } else if (sRoom.status === 'WAITING') {
@@ -3191,7 +3290,13 @@ io.on('connection', (socket) => {
 
       const dRoom = damaRooms.get(playerInfo.roomId);
       if (dRoom) {
-        if (dRoom.status === 'PLAYING' && !isStaleDisconnectForRoom(dRoom, playerInfo.userId, socket.id)) {
+        if (dRoom.isFreeBot && playerInfo.userId) {
+          const uid = playerInfo.userId;
+          const rId = dRoom.roomId;
+          setTimeout(() => {
+            if (!findLiveSocketForUser(uid)) cleanupUserFreeBotGames(uid, null, rId);
+          }, 5000);
+        } else if (dRoom.status === 'PLAYING' && !isStaleDisconnectForRoom(dRoom, playerInfo.userId, socket.id)) {
           dRoom.playerLeaveTemp(playerInfo.userId, dRoom.onLeaveTimeoutCallback);
           broadcastDamaRoomUpdate(dRoom);
         } else if (dRoom.status === 'WAITING') {
@@ -3205,7 +3310,13 @@ io.on('connection', (socket) => {
 
       const cRoom = rooms.get(playerInfo.roomId);
       if (cRoom) {
-        if (cRoom.status === 'PLAYING' && !isStaleDisconnectForRoom(cRoom, playerInfo.userId, socket.id)) {
+        if (cRoom.isFreeBot && playerInfo.userId) {
+          const uid = playerInfo.userId;
+          const rId = cRoom.roomId;
+          setTimeout(() => {
+            if (!findLiveSocketForUser(uid)) cleanupUserFreeBotGames(uid, null, rId);
+          }, 5000);
+        } else if (cRoom.status === 'PLAYING' && !isStaleDisconnectForRoom(cRoom, playerInfo.userId, socket.id)) {
           cRoom.playerLeaveTemp(playerInfo.userId, cRoom.onLeaveTimeoutCallback);
           broadcastRoomUpdate(cRoom);
         } else if (cRoom.status === 'CUTTING_JOKER' && !isStaleDisconnectForRoom(cRoom, playerInfo.userId, socket.id)) {
@@ -3497,13 +3608,10 @@ function handleDamaBotTurn(room) {
 }
 
 function broadcastWallet(userId) {
+  if (!userId) return;
   const wallet = walletManager.getWallet(userId);
-  io.emit(`wallet_${userId}`, wallet);
-  socketPlayerMap.forEach((p, sId) => {
-    if (p.userId === userId) {
-      io.to(sId).emit('wallet_update', wallet);
-    }
-  });
+  if (!wallet) return;
+  emitToUser(userId, 'wallet_update', toSlimWallet(wallet));
 }
 
 // Smart AI Bot Logic to play Ethiopian Conquer turns
@@ -3525,13 +3633,7 @@ setInterval(() => {
         broadcastWallet(room.creator.id);
       }
       const expiredMsg = '⏳ በ 60 ሰከንድ ውስጥ ተጋጣሚ ስላልገባ የሴካ ጨዋታው ተሰርዟል! አሁን አዲስ ጨዋታ መፍጠር ይችላሉ።';
-      io.to(room.roomId).emit('room_expired', { roomId: room.roomId, message: expiredMsg });
-      socketPlayerMap.forEach((p, sId) => {
-        if (p.roomId === room.roomId) {
-          io.to(sId).emit('room_expired', { roomId: room.roomId, message: expiredMsg });
-          p.roomId = null;
-        }
-      });
+      notifyWaitingRoomExpired(room, expiredMsg);
       sekaRooms.delete(rId);
       changed = true;
     }
@@ -3546,13 +3648,7 @@ setInterval(() => {
         broadcastWallet(room.creator.id);
       }
       const expiredMsg = '⏳ በ 60 ሰከንድ ውስጥ ተጋጣሚ ስላልገባ ጨዋታው ተሰርዟል!';
-      io.to(room.roomId).emit('room_expired', { roomId: room.roomId, message: expiredMsg });
-      socketPlayerMap.forEach((p, sId) => {
-        if (p.roomId === room.roomId) {
-          io.to(sId).emit('room_expired', { roomId: room.roomId, message: expiredMsg });
-          p.roomId = null;
-        }
-      });
+      notifyWaitingRoomExpired(room, expiredMsg);
       rooms.delete(rId);
       changed = true;
     }
@@ -3567,13 +3663,7 @@ setInterval(() => {
         broadcastWallet(room.creator.id);
       }
       const expiredMsg = '⏳ በ 60 ሰከንድ ውስጥ ተጋጣሚ ስላልገባ የዳማ ጨዋታው ተሰርዟል! አሁን አዲስ ጨዋታ መፍጠር ይችላሉ።';
-      io.to(room.roomId).emit('room_expired', { roomId: room.roomId, message: expiredMsg });
-      socketPlayerMap.forEach((p, sId) => {
-        if (p.roomId === room.roomId) {
-          io.to(sId).emit('room_expired', { roomId: room.roomId, message: expiredMsg });
-          p.roomId = null;
-        }
-      });
+      notifyWaitingRoomExpired(room, expiredMsg);
       damaRooms.delete(rId);
       changed = true;
     }
