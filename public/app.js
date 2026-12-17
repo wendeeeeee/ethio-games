@@ -6069,7 +6069,7 @@ function arrangeHandOptimal(hand, state) {
 }
 
 function getDamaKorkiSVG(side, isKing) {
-  const imgSrc = side === 'W' ? 'images/korki-coca.png?v=1' : 'images/korki-pepsi.png?v=2';
+  const imgSrc = side === 'W' ? 'images/korki-coca.webp?v=1' : 'images/korki-pepsi.webp?v=2';
   const crown = isKing ? '<span class="dama-king-crown">👑</span>' : '';
   return `<img src="${imgSrc}" class="korki-img" alt="" draggable="false">${crown}`;
 }
@@ -7325,7 +7325,7 @@ function createCardHTML(card, isSelected = false, isBaseJoker = false, zIndex = 
     const effRank = card.effectiveRank || (currentGameState && currentGameState.jokerRank) || '';
     const falseLabel = effRank ? `FALSE • ${effRank}` : 'FALSE';
     const falseHTML = isFalse ? `<div class="card-false-badge ${isRed ? 'red' : 'black'}">${falseLabel}</div>` : '';
-    const jokerImgSrc = isRed ? '/images/joker_red.png' : '/images/joker_black.png';
+    const jokerImgSrc = isRed ? '/images/joker_red.webp' : '/images/joker_black.webp';
 
     return `
       <div class="card card-joker-authentic ${isFalse ? 'card-false-joker' : ''} ${colorClass} ${selectedClass} ${groupStartClass} ${animClass}" data-id="${card.id}" style="z-index: ${zIndex}; ${delayStyle} ${extraStyle}">
@@ -7597,7 +7597,7 @@ function createMiniCardHTML(card) {
   if (isPrintedJoker) {
     return `
       <div class="mini-card ${colorClass}" style="padding: 1px; overflow: hidden; background: #ffffff; min-width: 32px; height: 44px; border: 1px solid rgba(0,0,0,0.2);">
-        <img src="/images/${isRed ? 'joker_red.png' : 'joker_black.png'}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 3px;" alt="Joker" />
+        <img src="/images/${isRed ? 'joker_red.webp' : 'joker_black.webp'}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 3px;" alt="Joker" />
       </div>
     `;
   }
